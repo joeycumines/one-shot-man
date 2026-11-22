@@ -81,6 +81,7 @@ type Engine struct {
 	globalsMu              sync.RWMutex // Protects globals map access (C5 fix)
 	testMode               bool
 	closed                 atomic.Bool
+	closeDone              chan struct{}
 	tuiManager             *TUIManager
 	contextManager         *ContextManager
 	logger                 *TUILogger
@@ -332,6 +333,7 @@ func NewEngine(
 		contextManager: contextManager,
 		logger:         NewTUILogger(stdout, logFile, logBufferSize, logLevel),
 		terminalIO:     terminalIO,
+		closeDone:      make(chan struct{}),
 	}
 	engine.cancel = engineCancel
 
@@ -608,7 +610,7 @@ func (e *Engine) LoadScriptString(name, content string) *Script {
 // remains free for BubbleTea's RunJSSync callbacks.
 func (e *Engine) ExecuteScript(script *Script) error {
 	if e.ctx != nil {
-		if err := e.ctx.Err(); err != nil {
+		if err := runtimeContextError(e.ctx); err != nil {
 			return err
 		}
 	}
@@ -749,8 +751,14 @@ func (e *Engine) scriptExecutionError(err error) error {
 		case <-e.ctx.Done():
 		}
 	}
-	if context.Cause(e.ctx) == errRuntimeExit {
+	switch context.Cause(e.ctx) {
+	case errRuntimeExit:
 		return nil
+	case context.DeadlineExceeded:
+		// WaitForProgram observes Context.Err directly. A Close that
+		// published the caller deadline before child propagation must not
+		// lose that cause when its internal context reports Canceled.
+		return context.DeadlineExceeded
 	}
 	return err
 }
@@ -778,7 +786,7 @@ func (e *Engine) executeOnLoop(fn func(*goja.Runtime) error) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := ctx.Err(); err != nil {
+	if err := runtimeContextError(ctx); err != nil {
 		return err
 	}
 	if loop.IsCallbackOwner() {
@@ -789,11 +797,15 @@ func (e *Engine) executeOnLoop(fn func(*goja.Runtime) error) error {
 	var state atomic.Uint32 // 0 pending, 1 running, 2 cancelled
 	submitErr := loop.Submit(func() {
 		if !state.CompareAndSwap(0, 1) {
-			if err := ctx.Err(); err != nil {
+			if err := runtimeContextError(ctx); err != nil {
 				errCh <- err
 			} else {
 				errCh <- goeventloop.ErrLoopTerminated
 			}
+			return
+		}
+		if err := runtimeContextError(ctx); err != nil {
+			errCh <- err
 			return
 		}
 		errCh <- executeEngineCallback(fn, e.vm)
@@ -809,23 +821,23 @@ func (e *Engine) executeOnLoop(fn func(*goja.Runtime) error) error {
 		// Cancellation may skip a queued callback, but once the callback has
 		// acquired the VM this caller must wait for ownership to be released.
 		if state.CompareAndSwap(0, 2) {
-			return ctx.Err()
+			return runtimeContextError(ctx)
 		}
 		err := <-errCh
 		if err == nil {
-			return ctx.Err()
+			return runtimeContextError(ctx)
 		}
 		return err
 	case <-e.runtime.Done():
 		if state.CompareAndSwap(0, 2) {
-			if err := ctx.Err(); err != nil {
+			if err := runtimeContextError(ctx); err != nil {
 				return err
 			}
 			return goeventloop.ErrLoopTerminated
 		}
 		err := <-errCh
 		if err == nil {
-			if err := ctx.Err(); err != nil {
+			if err := runtimeContextError(ctx); err != nil {
 				return err
 			}
 			return goeventloop.ErrLoopTerminated
@@ -837,7 +849,11 @@ func (e *Engine) executeOnLoop(fn func(*goja.Runtime) error) error {
 func executeEngineCallback(fn func(*goja.Runtime) error, vm *goja.Runtime) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("engine callback panicked: %v", recovered)
+			if cause, ok := recovered.(error); ok {
+				err = fmt.Errorf("engine callback panicked: %w", cause)
+			} else {
+				err = fmt.Errorf("engine callback panicked: %v", recovered)
+			}
 		}
 	}()
 	return fn(vm)
@@ -940,20 +956,34 @@ func (e *Engine) GetScripts() []*Script {
 	return slices.Clone(e.scripts)
 }
 
-// Close cleans up the engine resources. It is idempotent — subsequent calls
-// return nil without re-cleaning.
+// Close cleans up engine resources; concurrent callers join the same completion.
+// A prior immediate loop close may leave claimed native workers unjoined.
 func (e *Engine) Close() error {
 	// Idempotency guard: ensure Close runs exactly once. Without this,
 	// a double-close would re-close the TUI manager, btBridge, etc.
 	if !e.closed.CompareAndSwap(false, true) {
+		if e.closeDone != nil {
+			<-e.closeDone
+		}
 		return nil
 	}
+	if e.closeDone != nil {
+		defer close(e.closeDone)
+	}
 
-	// Cancel the engine's own lifecycle context first: subsystems that
+	// Cancel lifecycle contexts before joining any subsystem. Subsystems that
 	// derived from EventLoopProvider.Ctx() (e.g. the bubbletea manager) and
 	// the parked WaitForProgram observe this cancellation and unblock, so the
 	// rest of teardown cannot wedge on a still-running program even when the
 	// caller's parent ctx is never cancelled.
+	if e.runtime != nil {
+		// Publish the caller's already-observed cancellation on the parent
+		// runtime before cancelling this derived context. Otherwise a Close
+		// racing deadline propagation can replace DeadlineExceeded with Canceled.
+		cause := e.runtime.hostCancellationCause()
+		e.runtime.cancel(cause)
+		e.runtime.interrupt(cause)
+	}
 	if e.cancel != nil {
 		e.cancel()
 	}

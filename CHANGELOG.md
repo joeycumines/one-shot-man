@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Native PTY and capture closes share one completion and preserve the first cleanup result across concurrent and repeated callers, including startup rollback. Unix process-group ownership ends before reap so late signals cannot target a recycled group; Windows PTY children enter a Job Object before execution and cleanup confirms job termination. Failed teardown retains verification worktrees.
 - `osm:exec` output queues wait for capacity without spinning after child exit, retain an ordered prefix on abort, and report incomplete capture whenever bytes cannot be retained or a read fails before EOF. Output completion no longer reads `Cmd.ProcessState` concurrently with the reaper or infers EOF from process exit.
 - `osm:exec` cancellation continues to bound output draining after reap; `kill()` also aborts pending drains for an already-reaped child. Completed streams keep their recorded completion result.
 - `osm:exec` enforces small `maxBufferedOutputBytes` limits without truncating configuration values on 32-bit platforms, and decodes JavaScript stream text incrementally across UTF-8 byte boundaries.
@@ -17,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Verification registrations retain their exited native session until explicit cleanup observes its first close result. The optional per-registration `remainOnExit` policy preserves other registrations' defaults; stale registration callbacks dispose of their own IDs without changing a replacement run.
 - `osm:bubbletea` gates rendering, paste-mode, and toggle-screen escapes on output-terminal detection independently of stdin. Redirected output stays free of terminal sequences while terminal stdin preserves raw mode and terminal handoff.
 - `osm pr-split` async timeout results include `timedOut: true` independently of `truncated`, preserving timeout attribution and unknown-verdict dependency guards.
-- Script runtime termination cancels dependent BubbleTea programs, bootstrap work, and native bindings so worker joins can complete. Engine and runtime shutdown interrupt active JavaScript, preserve caller cancellation and real callback errors, and read final script exit status from the adapter instead of a mutable JavaScript exit listener.
+- Script runtime termination cancels dependent BubbleTea programs, bootstrap work, and native bindings so worker joins can complete. Engine and runtime shutdown permanently abort JavaScript and discard queued callbacks, preserve caller cancellation and real callback errors, and read final script exit status from the adapter instead of a mutable JavaScript exit listener. Concurrent close calls join the same terminal cleanup and native workers.
 - CI runs the native Go tests with race detection on Linux, macOS, and Windows.
 
 ## [v0.9.1] - 2026-11-20

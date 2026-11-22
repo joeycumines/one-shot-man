@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"maps"
 	"os"
 	osexec "os/exec"
@@ -13,8 +12,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/joeycumines/one-shot-man/internal/termmux/pty/procexit"
 )
 
 // DefaultBufSize is the read buffer size for pipe pump goroutines.
@@ -55,50 +55,30 @@ type SpawnConfig struct {
 type processTree interface {
 	attach(*osexec.Cmd) error
 	kill(*osexec.Cmd) error
+	signal(*osexec.Cmd, os.Signal) error
 	close(*osexec.Cmd) error
 }
 
 type processTreeFactory func() (processTree, error)
 
-// retryProcessGroupClose retries one transient EPERM from a post-wait close.
-// BSD/Darwin kernels can reject a process-group signal while its only member is
-// the exited, unreaped leader; reaping first makes the group addressable again
-// (a live descendant) or returns ESRCH (an empty group, already closed) on the
-// retry. The retry belongs to every post-wait close path, not just the
-// pre-reap-close branch: the Darwin probe-failure path closes after Wait too.
-func retryProcessGroupClose(tree processTree, cmd *osexec.Cmd, closeErr error) error {
-	if !errors.Is(closeErr, syscall.EPERM) {
-		return closeErr
-	}
-	if retryErr := tree.close(cmd); retryErr == nil {
-		return nil
-	} else {
-		return errors.Join(closeErr, retryErr)
-	}
-}
-
 func waitAndCloseProcessTree(cmd *osexec.Cmd, tree processTree) (waitErr, closeErr error) {
-	return waitAndCloseProcessTreeWithProbe(cmd, tree, waitProcessBeforeReap)
+	return waitAndCloseProcessTreeWithProbe(cmd, tree, procexit.Observe)
 }
 
-func waitAndCloseProcessTreeWithProbe(cmd *osexec.Cmd, tree processTree, probe func(*osexec.Cmd) (bool, error)) (waitErr, closeErr error) {
-	preClose, probeErr := probe(cmd)
-	if probeErr != nil {
-		waitErr = cmd.Wait()
-		closeErr = tree.close(cmd)
-		slog.Debug("pre-reap process observation failed, closing tree after wait",
-			"error", probeErr)
-		return waitErr, retryProcessGroupClose(tree, cmd, closeErr)
-	}
+func waitAndCloseProcessTreeWithProbe(cmd *osexec.Cmd, tree processTree, probe func(*os.Process) (bool, error)) (waitErr, closeErr error) {
+	preClose, probeErr := probe(cmd.Process)
 	if preClose {
 		closeErr = tree.close(cmd)
 		waitErr = cmd.Wait()
-		return waitErr, retryProcessGroupClose(tree, cmd, closeErr)
+		if closeErr != nil {
+			closeErr = closeProcessTreeAfterReap(cmd, tree, closeErr)
+		}
+		// The observation itself may have succeeded while releasing its
+		// native observation handle failed. Preserve that independent error
+		// even if a zombie-only group-close failure is resolved by absence.
+		return waitErr, errors.Join(probeErr, closeErr)
 	}
-	// The platform reports no safe pre-reap close point.
-	waitErr = cmd.Wait()
-	closeErr = tree.close(cmd)
-	return waitErr, retryProcessGroupClose(tree, cmd, closeErr)
+	return waitUnobservedProcessTree(cmd, tree, probeErr)
 }
 
 // ChildProcess represents a running child process with piped I/O.
@@ -431,8 +411,8 @@ func spawnChild(ctx context.Context, cfg SpawnConfig, newTree processTreeFactory
 	}
 	if err := tree.attach(cmd); err != nil {
 		killErr := cmd.Process.Kill()
-		waitErr := cmd.Wait()
 		closeErr := tree.close(cmd)
+		waitErr := cmd.Wait()
 		if closeErr != nil {
 			closeErr = &processTreeCloseError{err: closeErr}
 		}
@@ -792,7 +772,7 @@ func (c *ChildProcess) Kill() error {
 		c.closed = true
 		return nil
 	}
-	if err := c.tree.kill(c.cmd); err != nil {
+	if err := c.tree.kill(c.cmd); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		return err
 	}
 	c.closed = true
@@ -827,5 +807,12 @@ func (c *ChildProcess) Signal(name string) error {
 		return nil
 	default:
 	}
-	return signalProcess(c.cmd, c.tree, sig)
+	err := c.tree.signal(c.cmd, sig)
+	if errors.Is(err, os.ErrProcessDone) {
+		// Tree retirement precedes Cmd.Wait and recordExit. Preserve the
+		// public no-op contract during that interval; Cmd.Cancel still sees
+		// the sentinel so it cannot replace a real exit with cancellation.
+		return nil
+	}
+	return err
 }

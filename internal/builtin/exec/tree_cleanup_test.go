@@ -11,14 +11,15 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
 
 // cleanupFaultTree injects teardown failures without leaking native owners.
-// A real backend is closed once; retries observe only the injected outcome.
-// A nil backend is used only with an already-reaped, single-process fixture.
+// A real backend is closed once. A nil backend is used only with a
+// single-process fixture whose exit is observed before its status is consumed.
+var errInjectedTreeCleanup = errors.New("injected native tree cleanup failure")
+
 type cleanupFaultTree struct {
 	processTree
 	closeErr       error
@@ -84,6 +85,12 @@ func (t *cleanupFaultTree) close(cmd *osexec.Cmd) error {
 	if t.transient && attempt > 1 {
 		injected = nil
 	}
+	if t.nativeCloseErr == nil {
+		return injected
+	}
+	if injected == nil {
+		return t.nativeCloseErr
+	}
 	return errors.Join(t.nativeCloseErr, injected)
 }
 
@@ -107,7 +114,7 @@ func requireCleanupMetadata(t *testing.T, values map[string]any, want bool) {
 		return
 	}
 	message, ok := value.(string)
-	if !ok || !strings.Contains(message, syscall.EPERM.Error()) {
+	if !ok || !strings.Contains(message, errInjectedTreeCleanup.Error()) {
 		t.Fatalf("treeCleanupError=%v, want the injected native failure in %v", value, values)
 	}
 }
@@ -115,7 +122,7 @@ func requireCleanupMetadata(t *testing.T, values map[string]any, want bool) {
 func TestChildWait_TreeCleanupErrorPreservesStatus(t *testing.T) {
 	skipSlow(t)
 	for _, code := range []int{0, 7} {
-		for _, mode := range []string{"clean", "failed", "retry_recovered", "pipe_error_only"} {
+		for _, mode := range []string{"clean", "failed", "failed_once", "pipe_error_only"} {
 			t.Run(fmt.Sprintf("exit_%d/%s", code, mode), func(t *testing.T) {
 				command, args := exitCodeCommand(code)
 				cmd := osexec.Command(command, args...)
@@ -123,13 +130,11 @@ func TestChildWait_TreeCleanupErrorPreservesStatus(t *testing.T) {
 					t.Fatal(err)
 				}
 				tree := &cleanupFaultTree{}
-				if mode == "failed" || mode == "retry_recovered" {
-					tree.closeErr = syscall.EPERM
-					tree.transient = mode == "retry_recovered"
+				if mode == "failed" || mode == "failed_once" {
+					tree.closeErr = errInjectedTreeCleanup
+					tree.transient = mode == "failed_once"
 				}
-				waitErr, closeErr := waitAndCloseProcessTreeWithProbe(cmd, tree, func(*osexec.Cmd) (bool, error) {
-					return false, nil
-				})
+				waitErr, closeErr := waitAndCloseProcessTree(cmd, tree)
 				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != code {
 					t.Fatalf("real process state=%v, want exit %d", cmd.ProcessState, code)
 				}
@@ -145,7 +150,7 @@ func TestChildWait_TreeCleanupErrorPreservesStatus(t *testing.T) {
 				child.recordExit(waitErr, closeErr)
 				close(child.done)
 				_, goErr := child.WaitContext(context.Background())
-				if errors.Is(goErr, syscall.EPERM) != (mode == "failed") {
+				if errors.Is(goErr, errInjectedTreeCleanup) != (mode == "failed" || mode == "failed_once") {
 					t.Fatalf("Go wait error=%v, mode=%s", goErr, mode)
 				}
 
@@ -176,7 +181,7 @@ func TestChildWait_TreeCleanupErrorPreservesStatus(t *testing.T) {
 					if status["code"] != float64(code) || status["signal"] != nil {
 						t.Fatalf("known status changed: %s", wire)
 					}
-					requireCleanupMetadata(t, status, mode == "failed")
+					requireCleanupMetadata(t, status, mode == "failed" || mode == "failed_once")
 				}
 				if !observed.Stdout.Done || observed.Stdout.Truncated || !observed.Stderr.Done || observed.Stderr.Truncated {
 					t.Fatalf("tree failure changed independently recorded clean EOF: %s", wire)
@@ -205,7 +210,7 @@ func (r *cleanupEOFReader) Close() error {
 func TestRunExec_TreeCleanupErrorKeepsCodeAndCapture(t *testing.T) {
 	skipSlow(t)
 	for _, code := range []int{0, 7} {
-		for _, mode := range []string{"clean", "failed", "retry_recovered", "pipe_error_only", "tree_and_pipe_error"} {
+		for _, mode := range []string{"clean", "failed", "failed_once", "pipe_error_only", "tree_and_pipe_error"} {
 			t.Run(fmt.Sprintf("exit_%d/%s", code, mode), func(t *testing.T) {
 				stdout := &cleanupEOFReader{closed: make(chan struct{})}
 				stderr := &cleanupEOFReader{closed: make(chan struct{})}
@@ -222,10 +227,10 @@ func TestRunExec_TreeCleanupErrorKeepsCodeAndCapture(t *testing.T) {
 					return stderr, &discardWriter{}, nil
 				}
 				tree := &cleanupFaultTree{beforeClose: func() { <-stdout.closed; <-stderr.closed }}
-				wantTreeError := mode == "failed" || mode == "tree_and_pipe_error"
-				if wantTreeError || mode == "retry_recovered" {
-					tree.closeErr = syscall.EPERM
-					tree.transient = mode == "retry_recovered"
+				wantTreeError := mode == "failed" || mode == "failed_once" || mode == "tree_and_pipe_error"
+				if wantTreeError {
+					tree.closeErr = errInjectedTreeCleanup
+					tree.transient = mode == "failed_once"
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
@@ -253,7 +258,7 @@ func TestRunExec_TreeCleanupErrorOnStartupFailure(t *testing.T) {
 			tree := &cleanupFaultTree{}
 			wantTreeError := mode != "attach_cleanup_succeeded"
 			if wantTreeError {
-				tree.closeErr = syscall.EPERM
+				tree.closeErr = errInjectedTreeCleanup
 			}
 			if mode != "writer_close" {
 				tree.attachErr = errors.New("attach failed")
@@ -288,7 +293,7 @@ func TestSpawn_TreeCleanupErrorOnRejectedStartup(t *testing.T) {
 			tree := &cleanupFaultTree{attachErr: errors.New("attach failed")}
 			wantTreeError := mode == "attach_close" || mode == "attach_already_closed"
 			if mode != "attach_cleanup_succeeded" {
-				tree.closeErr = syscall.EPERM
+				tree.closeErr = errInjectedTreeCleanup
 			}
 			tree.closeInAttach = mode == "attach_already_closed"
 			factory := cleanupTreeFactory(t, tree)
@@ -334,7 +339,7 @@ func TestSpawn_TreeCleanupErrorOnRejectedStartup(t *testing.T) {
 
 func TestRunExec_PreStartCleanupErrorHasNoTreeMetadata(t *testing.T) {
 	skipSlow(t)
-	tree := &cleanupFaultTree{closeErr: syscall.EPERM}
+	tree := &cleanupFaultTree{closeErr: errInjectedTreeCleanup}
 	command := filepath.Join(t.TempDir(), "missing-executable")
 	result := runExecCommand(context.Background(), command, nil, newCommandPipe, cleanupTreeFactory(t, tree), outputEOFCeiling)
 	if result["error"] != true || result["code"] != -1 {
@@ -346,7 +351,7 @@ func TestRunExec_PreStartCleanupErrorHasNoTreeMetadata(t *testing.T) {
 func TestChildWait_RejectionRetainsTreeCleanupError(t *testing.T) {
 	skipSlow(t)
 	child := &ChildProcess{cmd: &osexec.Cmd{}, done: make(chan struct{}), abort: make(chan struct{})}
-	child.recordExit(errors.New("no observed child status"), syscall.EPERM)
+	child.recordExit(errors.New("no observed child status"), errInjectedTreeCleanup)
 	close(child.done)
 	vm, adapter, loop := newJSTestRuntime(t)
 	execTestOwner(t, loop, func() error {

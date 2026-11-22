@@ -2,10 +2,13 @@ package exec
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	osexec "os/exec"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -141,30 +144,31 @@ func TestWaitRejection(t *testing.T) {
 
 // TestWaitRejection_TreeCloseFailureAfterCleanExit is the end-to-end form of
 // the decision above: a real child exits 0, the process-group close then
-// fails, and the wait must still deliver {code: 0, signal: null}.
-//
-// This is the shape a Darwin timeout produced in CI, where the only group
-// member is the exited-but-unreaped leader and the pre-reap signal returns
-// EPERM.
+// fails, and the wait must still deliver {code: 0, signal: null} together with
+// treeCleanupError. A resource-close failure survives even when the process
+// group is later confirmed absent.
 func TestWaitRejection_TreeCloseFailureAfterCleanExit(t *testing.T) {
+	skipSlow(t)
 	command, args := immediateExitCommand()
 	cmd := osexec.Command(command, args...)
 	if err := cmd.Start(); err != nil {
-		t.Skipf("cannot start helper process: %v", err)
+		t.Fatalf("cannot start helper process: %v", err)
 	}
 
-	waitErr, closeErr := waitAndCloseProcessTree(cmd, &failingCloseTree{err: syscall.EPERM})
+	closeFailure := errors.New("native tree owner resource close failed")
+	waitErr, closeErr := waitAndCloseProcessTree(cmd, &failingCloseTree{err: closeFailure})
 	if waitErr != nil {
 		t.Fatalf("waitErr = %v, want nil for an exit-0 command", waitErr)
 	}
-	if !errors.Is(closeErr, syscall.EPERM) {
-		t.Fatalf("closeErr = %v, want EPERM", closeErr)
+	if !errors.Is(closeErr, closeFailure) {
+		t.Fatalf("closeErr = %v, want %v", closeErr, closeFailure)
 	}
 
 	// cmd is attached so recordExit takes the real ProcessState branch (the
 	// branch every production child takes), not the nil-cmd fallback.
-	child := &ChildProcess{cmd: cmd}
+	child := &ChildProcess{cmd: cmd, done: make(chan struct{})}
 	child.recordExit(waitErr, closeErr)
+	close(child.done)
 
 	if child.exitCode != 0 {
 		t.Fatalf("exitCode = %d, want 0", child.exitCode)
@@ -175,8 +179,32 @@ func TestWaitRejection_TreeCloseFailureAfterCleanExit(t *testing.T) {
 	if rejectErr := child.waitRejection(child.exitCode, child.exitErr); rejectErr != nil {
 		t.Fatalf("a clean exit must outrank the tree-cleanup failure, rejected with: %v", rejectErr)
 	}
-	if child.exitErr == nil || !errors.Is(child.exitErr, syscall.EPERM) {
+	if !errors.Is(child.exitErr, closeFailure) {
 		t.Fatalf("the cleanup failure must still be carried for Go callers, got %v", child.exitErr)
+	}
+
+	vm, adapter, loop := newJSTestRuntime(t)
+	execTestOwner(t, loop, func() error {
+		return vm.Set("child", wrapChildProcess(context.Background(), vm, adapter, loop, child, func() {}))
+	})
+	got := evalOnLoop(t, vm, loop, `child.wait().then(function (result) {
+		__got({wire: JSON.stringify(result)});
+	}, function (error) {
+		__got({unexpectedRejection: String(error)});
+	});`)
+	wire, ok := got["wire"].(string)
+	if !ok {
+		t.Fatalf("known exit did not resolve through JS: %v", got)
+	}
+	var result map[string]any
+	if err := json.Unmarshal([]byte(wire), &result); err != nil {
+		t.Fatal(err)
+	}
+	_, hasSignal := result["signal"]
+	cleanupMessage, hasCleanup := result["treeCleanupError"].(string)
+	if result["code"] != float64(0) || !hasSignal || result["signal"] != nil ||
+		!hasCleanup || !strings.Contains(cleanupMessage, closeFailure.Error()) {
+		t.Fatalf("exit status or structural cleanup diagnostic changed: %s", wire)
 	}
 }
 
@@ -184,13 +212,18 @@ func TestWaitRejection_TreeCloseFailureAfterCleanExit(t *testing.T) {
 // already worked from regressing: a non-zero exit alongside a cleanup failure
 // resolves with its code.
 func TestWaitRejection_TreeCloseFailureAfterNonZeroExit(t *testing.T) {
+	skipSlow(t)
 	command, args := exitCodeCommand(1)
 	cmd := osexec.Command(command, args...)
 	if err := cmd.Start(); err != nil {
-		t.Skipf("cannot start helper process: %v", err)
+		t.Fatalf("cannot start helper process: %v", err)
 	}
 
-	waitErr, closeErr := waitAndCloseProcessTree(cmd, &failingCloseTree{err: syscall.EPERM})
+	closeFailure := errors.New("native tree owner resource close failed")
+	waitErr, closeErr := waitAndCloseProcessTree(cmd, &failingCloseTree{err: closeFailure})
+	if !errors.Is(closeErr, closeFailure) {
+		t.Fatalf("closeErr = %v, want %v", closeErr, closeFailure)
+	}
 	// cmd is attached so recordExit takes the real ProcessState branch (the
 	// branch every production child takes), not the nil-cmd fallback.
 	child := &ChildProcess{cmd: cmd}
@@ -205,19 +238,23 @@ func TestWaitRejection_TreeCloseFailureAfterNonZeroExit(t *testing.T) {
 	if child.exitErr == nil || !errors.As(child.exitErr, new(*osexec.ExitError)) {
 		t.Fatalf("exitErr = %v, want the wait error preserved for Go callers", child.exitErr)
 	}
+	if !errors.Is(child.exitErr, closeFailure) {
+		t.Fatalf("the cleanup failure must still accompany the nonzero exit, got %v", child.exitErr)
+	}
 	if rejectErr := child.waitRejection(child.exitCode, child.exitErr); rejectErr != nil {
 		t.Fatalf("non-zero exit must resolve, rejected with: %v", rejectErr)
 	}
 }
 
-// failingCloseTree fails every close, standing in for a process group that has
-// already gone away.
+// failingCloseTree injects a tree-owner resource-close failure independently
+// of whether the direct child or its process group still exists.
 type failingCloseTree struct {
 	err error
 }
 
-func (*failingCloseTree) attach(*osexec.Cmd) error { return nil }
-func (*failingCloseTree) kill(*osexec.Cmd) error   { return nil }
+func (*failingCloseTree) attach(*osexec.Cmd) error            { return nil }
+func (*failingCloseTree) signal(*osexec.Cmd, os.Signal) error { return nil }
+func (*failingCloseTree) kill(*osexec.Cmd) error              { return nil }
 func (f *failingCloseTree) close(*osexec.Cmd) error {
 	return f.err
 }

@@ -22,31 +22,18 @@ func setProcAttr(cmd *osexec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
 }
 
-// waitProcessBeforeReap waits for the direct child without reaping it. The
-// command handle held by os/exec keeps the process object alive while this
-// second handle waits, so the Job Object can be closed before Cmd.Wait reaps
-// the child. The output pumps or collector drain the explicitly supplied file
-// pipes independently; Cmd.Wait does not drain those pipes.
-func waitProcessBeforeReap(cmd *osexec.Cmd) (bool, error) {
-	if cmd == nil || cmd.Process == nil {
-		return false, nil
-	}
-	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(cmd.Process.Pid))
-	if err != nil {
-		return false, fmt.Errorf("open child process for pre-reap wait: %w", err)
-	}
-	state, waitErr := windows.WaitForSingleObject(handle, windows.INFINITE)
-	closeErr := windows.CloseHandle(handle)
-	if waitErr != nil {
-		return false, errors.Join(fmt.Errorf("wait for child process exit: %w", waitErr), closeErr)
-	}
-	if state != windows.WAIT_OBJECT_0 {
-		return false, errors.Join(fmt.Errorf("wait for child process exit: unexpected event %d", state), closeErr)
-	}
+func closeProcessTreeAfterReap(cmd *osexec.Cmd, tree processTree, closeErr error) error {
 	if closeErr != nil {
-		return false, fmt.Errorf("close child process wait handle: %w", closeErr)
+		return closeErr
 	}
-	return true, nil
+	// The Job Object remains owned independently of the direct child's PID.
+	return tree.close(cmd)
+}
+
+func waitUnobservedProcessTree(cmd *osexec.Cmd, tree processTree, observeErr error) (waitErr, closeErr error) {
+	waitErr = cmd.Wait()
+	closeErr = errors.Join(observeErr, tree.close(cmd))
+	return
 }
 
 type windowsProcessTree struct {
@@ -266,14 +253,8 @@ func signalFromName(name string) os.Signal {
 	}
 }
 
-// signalProcess is a Windows approximation: the platform tree owner provides
+// signal is a Windows approximation: the platform tree owner provides
 // terminate-style delivery for the entire process tree.
-func signalProcess(cmd *osexec.Cmd, tree processTree, _ os.Signal) error {
-	if cmd.Process == nil {
-		return nil
-	}
-	if tree != nil {
-		return tree.kill(cmd)
-	}
-	return cmd.Process.Kill()
+func (t *windowsProcessTree) signal(cmd *osexec.Cmd, _ os.Signal) error {
+	return t.kill(cmd)
 }

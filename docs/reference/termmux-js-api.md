@@ -94,6 +94,30 @@ Created via `newCaptureSession(command, args?, opts?)`.
 | `writeStaged(data)` | `InteractiveSession.Write()` (single call) | `string` | `Promise<void>` | one contiguous `Write` (sponge) — on this wrapper `writeStaged` is functionally identical to `write` (the payload is already a fresh single buffer); it exists for API symmetry with the manager-side `writeStaged`; `null`/`undefined` throw `TypeError` |
 | `sendKeys(...keys)` | `InteractiveSession.Write()` | `string[]` | `Promise<void>` | at least one key required (empty call throws `TypeError`); rejects on error; `null`/`undefined` entries throw `TypeError` |
 
+Concurrent and repeated native capture closes share one completion and retain
+its first error. This also applies when a raw `close()` competes with
+`unregister(id)` or manager shutdown: a second close cannot report success while
+the original teardown is pending or after it failed. Closing during startup
+cancels the pending start and waits for any process and readers it installed.
+An abnormal startup unwind also records a failed cleanup result. A panic or
+aborted startup cannot certify that unreturned native resources were released;
+later closes retain that failure and must not authorize related resource removal.
+Failed process waits, termination signals, force-kill deadlines, resource-close
+errors, and output drain deadlines remain failures; a known nonzero child exit
+remains an exit status. Unix teardown sends `SIGKILL` to the managed process
+group before reaping its leader, while that leader still reserves the group
+identity. A completed reap never authorizes signaling a reused group ID. This
+confirms termination-signal delivery within that group; it does not certify
+escaped descendants or completion of every outstanding kernel operation.
+Windows children enter a private Job Object before their first instruction;
+terminal cleanup terminates the job and checks that it has no active processes.
+A failed or timed-out confirmation remains a failed close.
+
+`close()` abandons any pending output capture. On Windows, it closes the
+ConPTY output pipe before requesting console shutdown, so shutdown does not
+depend on a reader that has already stopped. Natural completion still drains
+output before `wait()` settles; use that boundary when complete capture matters.
+
 **Removed from CaptureSession in Task 56:** `target()`, `setTarget()`,
 `isRunning()` — these now live on the SessionManager `session()` wrapper
 (see below).

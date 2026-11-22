@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"os"
 	osexec "os/exec"
+	"sync"
 	"syscall"
+
+	"github.com/joeycumines/one-shot-man/internal/termmux/pty/procexit"
 )
 
 // setProcAttr configures the command to create a new process group on Unix.
@@ -17,68 +20,102 @@ func setProcAttr(cmd *osexec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-type unixProcessTree struct{}
-
-func newProcessTree() (processTree, error) {
-	return unixProcessTree{}, nil
+// The tree owns the negative-PID signaling authority until close retires it.
+// Every caller must close the tree before Cmd.Wait releases the leader's PID.
+// This includes explicit signals and CommandContext's cancellation callback.
+type unixProcessTree struct {
+	mu       sync.Mutex
+	closed   bool
+	closeErr error
+	send     func(int, syscall.Signal) error
 }
 
-func (unixProcessTree) attach(*osexec.Cmd) error {
+func newProcessTree() (processTree, error) {
+	return &unixProcessTree{send: syscall.Kill}, nil
+}
+
+func (*unixProcessTree) attach(*osexec.Cmd) error { return nil }
+
+func (t *unixProcessTree) signal(cmd *osexec.Cmd, signal os.Signal) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return os.ErrProcessDone
+	}
+	sig, ok := signal.(syscall.Signal)
+	if !ok {
+		return fmt.Errorf("unsupported process group signal %v", signal)
+	}
+	return t.signalLocked(cmd, sig)
+}
+
+func (t *unixProcessTree) signalLocked(cmd *osexec.Cmd, sig syscall.Signal) error {
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	if cmd.Process.Pid <= 0 {
+		return os.ErrInvalid
+	}
+	if err := t.send(-cmd.Process.Pid, sig); err != nil && err != syscall.ESRCH {
+		return fmt.Errorf("signal process group: %w", err)
+	}
 	return nil
 }
 
-func processGroupLeaderAlive(cmd *osexec.Cmd) (bool, error) {
-	if cmd == nil || cmd.Process == nil {
-		return false, nil
-	}
-	if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
-		if errors.Is(err, os.ErrProcessDone) {
-			return false, nil
-		}
-		return false, fmt.Errorf("probe process group leader: %w", err)
-	}
-	return true, nil
+func (t *unixProcessTree) kill(cmd *osexec.Cmd) error {
+	return t.signal(cmd, syscall.SIGKILL)
 }
 
-func signalProcessGroup(cmd *osexec.Cmd, sig syscall.Signal) error {
-	alive, err := processGroupLeaderAlive(cmd)
-	if err != nil || !alive {
-		return err
+func (t *unixProcessTree) close(cmd *osexec.Cmd) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.closed {
+		// Retire even when the signal fails: after the caller reaps the
+		// leader, this number can identify an unrelated process group.
+		t.closed = true
+		t.closeErr = t.signalLocked(cmd, syscall.SIGKILL)
 	}
-	err = syscall.Kill(-cmd.Process.Pid, sig)
-	if errors.Is(err, syscall.ESRCH) {
-		return nil
+	return t.closeErr
+}
+
+func waitUnobservedProcessTree(cmd *osexec.Cmd, tree processTree, observeErr error) (waitErr, closeErr error) {
+	// Without an exit observation, retaining negative-PID signaling across
+	// Cmd.Wait would race PID reuse. Fail closed while ownership is certain,
+	// retire all signal admission, and then reap. Retiring before a blocking
+	// Wait without killing would prevent cancellation of a still-live child.
+	if observeErr == nil {
+		observeErr = errors.New("child exit was not observed before reap")
 	}
-	if errors.Is(err, syscall.EPERM) {
-		// A process can exit between the liveness probe and the group
-		// signal. Re-check the leader before surfacing a permission error.
-		alive, checkErr := processGroupLeaderAlive(cmd)
-		if checkErr != nil {
-			return errors.Join(err, checkErr)
+	closeErr = tree.close(cmd)
+	var directKillErr error
+	if closeErr != nil {
+		// Retiring group authority must not strand a still-live direct child.
+		// os.Process.Kill uses its owned handle/signal guard; unlike a raw
+		// negative PID, that authority is synchronized with Cmd.Wait.
+		if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			directKillErr = fmt.Errorf("kill direct child after observation failure: %w", err)
 		}
-		if !alive {
+	}
+	waitErr = cmd.Wait()
+	// This group signal failed without an exit observation. Killing only the
+	// direct child does not establish descendant containment; retain every
+	// failure even if the group subsequently disappears.
+	return waitErr, errors.Join(observeErr, closeErr, directKillErr)
+}
+
+func closeProcessTreeAfterReap(cmd *osexec.Cmd, _ processTree, closeErr error) error {
+	if err := procexit.GroupAbsent(cmd.Process.Pid); err != nil {
+		return errors.Join(closeErr, err)
+	}
+	// A zombie-only group can reject SIGKILL with EPERM on Darwin. Once a
+	// read-only query proves the group absent, cleanup no longer requires a
+	// retry. Other recorded cleanup failures retain their diagnostic.
+	for cause := closeErr; cause != nil; cause = errors.Unwrap(cause) {
+		if cause == syscall.EPERM {
 			return nil
 		}
 	}
-	return err
-}
-
-func (unixProcessTree) kill(cmd *osexec.Cmd) error {
-	return signalProcessGroup(cmd, syscall.SIGKILL)
-}
-
-func (unixProcessTree) close(cmd *osexec.Cmd) error {
-	return closeProcessGroup(cmd, syscall.Kill)
-}
-
-func closeProcessGroup(cmd *osexec.Cmd, kill func(pid int, signal syscall.Signal) error) error {
-	if cmd == nil || cmd.Process == nil {
-		return nil
-	}
-	if err := kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-		return fmt.Errorf("kill process group: %w", err)
-	}
-	return nil
+	return closeErr
 }
 
 // exitStatusUnclassified reports whether a recorded exit status cannot be
@@ -153,10 +190,4 @@ func signalFromName(name string) os.Signal {
 		return sig
 	}
 	return nil
-}
-
-// signalProcess delivers the resolved signal to the child's process group,
-// mirroring the tree cancellation semantics.
-func signalProcess(cmd *osexec.Cmd, _ processTree, sig os.Signal) error {
-	return signalProcessGroup(cmd, sig.(syscall.Signal))
 }

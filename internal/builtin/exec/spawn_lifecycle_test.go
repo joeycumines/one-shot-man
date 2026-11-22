@@ -53,7 +53,8 @@ type failingKillProcessTree struct {
 	killStarted chan struct{}
 }
 
-func (*failingKillProcessTree) attach(*osexec.Cmd) error { return nil }
+func (*failingKillProcessTree) attach(*osexec.Cmd) error            { return nil }
+func (*failingKillProcessTree) signal(*osexec.Cmd, os.Signal) error { return nil }
 func (t *failingKillProcessTree) kill(*osexec.Cmd) error {
 	close(t.killStarted)
 	return os.ErrPermission

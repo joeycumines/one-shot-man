@@ -158,7 +158,14 @@ func (h *unixProcessHandle) Signal(sig os.Signal) error {
 	// Use negative PID to target the group. If type assertion fails,
 	// fall back to signaling the individual PID.
 	if sysSig, ok := sig.(syscall.Signal); ok {
-		return syscall.Kill(-h.pid, sysSig)
+		err := syscall.Kill(-h.pid, sysSig)
+		if errors.Is(err, syscall.EPERM) && procexit.ProcessGroupAbsentAfterExit(h.process) {
+			// Darwin can reject a group signal while the exited leader is
+			// still unreaped. mu prevents a wait4 from releasing that identity
+			// between the failed signal and this read-only confirmation.
+			return nil
+		}
+		return err
 	}
 	// Fallback for non-syscall.Signal types (e.g., custom signals).
 	return h.process.Signal(sig)
@@ -312,7 +319,7 @@ func Spawn(ctx context.Context, cfg SpawnConfig) (*Process, error) {
 	cancelDone := make(chan struct{})
 	stopCancel := context.AfterFunc(ctx, func() {
 		defer close(cancelDone)
-		if err := handle.Signal(syscall.SIGKILL); err != nil && !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH) {
+		if err := handle.Signal(syscall.SIGKILL); err != nil && !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH) && !(errors.Is(err, syscall.EPERM) && procexit.IsCompletedProcessSignalError(err)) {
 			proc.mu.Lock()
 			proc.exitErr = errors.Join(proc.exitErr, fmt.Errorf("pty: cancel process group: %w", err))
 			proc.mu.Unlock()

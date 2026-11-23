@@ -57,7 +57,9 @@ func (t *unixProcessTree) signalLocked(cmd *osexec.Cmd, sig syscall.Signal) erro
 		return os.ErrInvalid
 	}
 	if err := t.send(-cmd.Process.Pid, sig); err != nil && err != syscall.ESRCH {
-		return fmt.Errorf("signal process group: %w", err)
+		if !(err == syscall.EPERM && procexit.ProcessGroupAbsentAfterExit(cmd.Process)) {
+			return fmt.Errorf("signal process group: %w", err)
+		}
 	}
 	return nil
 }
@@ -114,6 +116,9 @@ func closeProcessTreeAfterReap(cmd *osexec.Cmd, _ processTree, closeErr error) e
 		if cause == syscall.EPERM {
 			return nil
 		}
+	}
+	if closeErr != nil && errors.Is(closeErr, syscall.EPERM) && procexit.IsCompletedProcessSignalError(closeErr) {
+		return nil
 	}
 	return closeErr
 }

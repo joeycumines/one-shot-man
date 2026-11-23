@@ -9,11 +9,13 @@ import (
 	"log/slog"
 	"os"
 	osexec "os/exec"
+	"syscall"
 	"time"
 
 	goeventloop "github.com/joeycumines/go-eventloop"
 	"github.com/joeycumines/goja"
 	gojaeventloop "github.com/joeycumines/goja-eventloop"
+	"github.com/joeycumines/one-shot-man/internal/termmux/pty/procexit"
 )
 
 // handleSettleErr logs unexpected settlement errors; expected shutdown errors are ignored.
@@ -514,6 +516,9 @@ func cleanupFailedRunExec(primaryErr error, kill, closeTree, wait, closePipes fu
 
 func nonBenignRunExecCleanupError(err error) error {
 	if err == nil {
+		return nil
+	}
+	if errors.Is(err, syscall.EPERM) && procexit.IsCompletedProcessSignalError(err) {
 		return nil
 	}
 	switch unwrapper := err.(type) {

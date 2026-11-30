@@ -147,7 +147,11 @@ func newFlagSetWrapper(runtime *goja.Runtime, name string) goja.Value {
 
 	// args(): string[]
 	_ = obj.Set("args", func(call goja.FunctionCall) goja.Value {
-		return runtime.ToValue(fs.Args())
+		args := fs.Args()
+		if args == nil {
+			args = []string{}
+		}
+		return runtime.ToValue(args)
 	})
 
 	// nArg(): number

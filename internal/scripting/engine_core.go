@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -491,6 +492,12 @@ func (e *Engine) QueueGetGlobal(name string, callback func(value any)) {
 // to the same loop in submission order. For synchronous thread-safe access
 // with result, use QueueSetGlobal or Runtime.SetGlobal.
 func (e *Engine) SetGlobal(name string, value any) {
+	// A nil []string (or any nil slice/map) exports to JS null, not an empty
+	// array/object, which breaks scripts that read e.g. args.length. Normalize
+	// nil slices to empty ones so the JS side always sees the right shape.
+	if v := reflect.ValueOf(value); v.IsValid() && v.Kind() == reflect.Slice && v.IsNil() {
+		value = reflect.MakeSlice(v.Type(), 0, 0).Interface()
+	}
 	if e.Loop() != nil && e.Loop().IsCallbackOwner() {
 		e.globalsMu.Lock()
 		e.globals[name] = value

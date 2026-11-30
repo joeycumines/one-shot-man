@@ -147,6 +147,9 @@ func (c *ScriptingCommand) Execute(args []string, stdout, stderr io.Writer) (ret
 		scriptFile = args[0]
 		scriptArgs = args[1:]
 	}
+	if scriptArgs == nil {
+		scriptArgs = []string{}
+	}
 	engine.SetGlobal("args", scriptArgs)
 
 	// PHASE 1: Configuration - Evaluate scripts to define modes and commands.

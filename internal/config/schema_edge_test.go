@@ -607,15 +607,29 @@ func TestGetDuration_ZeroValue(t *testing.T) {
 func TestGetInt_Boundaries(t *testing.T) {
 	t.Parallel()
 	c := NewConfig()
-	c.SetGlobalOption("max", strconv.FormatInt(math.MaxInt64, 10))
-	c.SetGlobalOption("min", strconv.FormatInt(math.MinInt64, 10))
+	maxInt := int64(math.MaxInt64)
+	minInt := int64(math.MinInt64)
+	c.SetGlobalOption("max", strconv.FormatInt(maxInt, 10))
+	c.SetGlobalOption("min", strconv.FormatInt(minInt, 10))
 	c.SetGlobalOption("overflow", "99999999999999999999")
 
-	if got := c.GetInt("max"); got != math.MaxInt64 {
-		t.Errorf("expected MaxInt64, got %d", got)
-	}
-	if got := c.GetInt("min"); got != math.MinInt64 {
-		t.Errorf("expected MinInt64, got %d", got)
+	// On 64-bit platforms int is int64, so the full range round-trips.
+	// On 32-bit platforms strconv.Atoi rejects out-of-range values and GetInt
+	// returns 0, which is the documented parse-error behavior.
+	if strconv.IntSize == 64 {
+		if got := c.GetInt("max"); int64(got) != maxInt {
+			t.Errorf("expected MaxInt64, got %d", got)
+		}
+		if got := c.GetInt("min"); int64(got) != minInt {
+			t.Errorf("expected MinInt64, got %d", got)
+		}
+	} else {
+		if got := c.GetInt("max"); got != 0 {
+			t.Errorf("expected 0 for out-of-range max on 32-bit, got %d", got)
+		}
+		if got := c.GetInt("min"); got != 0 {
+			t.Errorf("expected 0 for out-of-range min on 32-bit, got %d", got)
+		}
 	}
 	// Overflow returns 0 (parse error)
 	if got := c.GetInt("overflow"); got != 0 {

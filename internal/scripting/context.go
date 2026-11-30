@@ -1053,6 +1053,9 @@ func (cm *ContextManager) FilterPaths(pattern string) ([]string, error) {
 			matches = append(matches, path)
 		}
 	}
+	if matches == nil {
+		matches = []string{}
+	}
 
 	return matches, nil
 }

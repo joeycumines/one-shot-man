@@ -27,7 +27,7 @@ require (
 	github.com/joeycumines/go-inprocgrpc v0.1.0
 	github.com/joeycumines/go-pabt v0.2.0
 	github.com/joeycumines/go-prompt v0.0.0-20261011012353-082420ebf41c
-	github.com/joeycumines/goja v0.0.0-20261011012432-cfeebc479e4c
+	github.com/joeycumines/goja v0.0.0-20261129035132-99b96424b92c
 	github.com/joeycumines/goja-eventloop v0.2.0
 	github.com/joeycumines/goja-grpc v0.1.0
 	github.com/joeycumines/goja-protobuf v0.0.0-20261011012501-c2c0a1db0aa6
@@ -37,9 +37,9 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/rivo/uniseg v0.4.7
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/crypto v0.58.0
+	golang.org/x/crypto v0.59.0
 	golang.org/x/sys v0.50.0
-	golang.org/x/term v0.47.0
+	golang.org/x/term v0.48.0
 	golang.org/x/text v0.44.0
 	golang.org/x/tools v0.52.1-0.20261106145633-d407941a339a
 	google.golang.org/protobuf v1.36.12
@@ -68,7 +68,7 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
-	github.com/dlclark/regexp2/v2 v2.13.0 // indirect
+	github.com/dlclark/regexp2/v2 v2.13.3 // indirect
 	github.com/emirpasic/gods v1.18.1 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
@@ -86,7 +86,7 @@ require (
 	github.com/google/cel-go v0.31.0 // indirect
 	github.com/google/gnostic-models v0.7.1 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
-	github.com/google/pprof v0.0.0-20261111200114-fac431ef4d26 // indirect
+	github.com/google/pprof v0.0.0-20261118010117-084b33a85f63 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/joeycumines/go-catrate v0.0.0-20261011012218-29b87efa7627 // indirect
 	github.com/joeycumines/goroutineid v1.1.1 // indirect
@@ -118,11 +118,11 @@ require (
 	go.opentelemetry.io/otel v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20261112173441-d10d3b464990 // indirect
 	golang.org/x/exp/typeparams v0.0.0-20261014143641-f0251eb4aa3e // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261021172232-6cd571d43fbb // indirect
@@ -151,6 +151,8 @@ require (
 
 replace github.com/muesli/cancelreader => github.com/joeycumines/go-cancelreader v0.0.0-20261006054419-50bbc8357f95
 
-replace github.com/joeycumines/goja-eventloop => ../goja-eventloop
+replace github.com/joeycumines/goja-eventloop => ../go-utilpkg/goja-eventloop
 
-replace github.com/joeycumines/goja => ../goja
+replace github.com/joeycumines/goja => ../go-utilpkg/goja
+
+replace github.com/joeycumines/goja_nodejs => ../go-utilpkg/goja_nodejs

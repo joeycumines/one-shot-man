@@ -26,22 +26,22 @@ require (
 	github.com/joeycumines/go-eventloop v0.1.0
 	github.com/joeycumines/go-inprocgrpc v0.1.0
 	github.com/joeycumines/go-pabt v0.2.0
-	github.com/joeycumines/go-prompt v0.0.0-20261113052755-1e50d6e8b310
-	github.com/joeycumines/goja v0.0.0-20261129035132-99b96424b92c
-	github.com/joeycumines/goja-eventloop v0.2.0
+	github.com/joeycumines/go-prompt v0.0.0-20261207071410-13cda5811721
+	github.com/joeycumines/goja v0.0.0-20261207071424-30653d68e3fa
+	github.com/joeycumines/goja-eventloop v0.3.0
 	github.com/joeycumines/goja-grpc v0.1.0
-	github.com/joeycumines/goja-protobuf v0.0.0-20261113052807-8f9f49423ad8
-	github.com/joeycumines/goja_nodejs v0.0.0-20261129134948-67a9cb784521
+	github.com/joeycumines/goja-protobuf v0.0.0-20261207071440-c7e089ece412
+	github.com/joeycumines/goja_nodejs v0.0.0-20261207071450-db78f6d2ac50
 	github.com/joeycumines/logiface v0.7.0
 	github.com/lrstanley/bubblezone/v2 v2.0.1
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	golang.org/x/text v0.44.0
-	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
+	golang.org/x/tools v0.53.1-0.20261207192444-7ff140017c98
 	google.golang.org/protobuf v1.36.12
 	k8s.io/apiextensions-apiserver v0.39.0-alpha.0
 	k8s.io/apimachinery v0.39.0-alpha.0
@@ -76,7 +76,7 @@ require (
 	github.com/go-git/gcfg/v2 v2.0.3 // indirect
 	github.com/go-git/go-billy/v6 v6.0.0-beta.1 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
-	github.com/go-openapi/jsonpointer v1.0.3 // indirect
+	github.com/go-openapi/jsonpointer v1.0.4 // indirect
 	github.com/go-openapi/jsonreference v1.0.3 // indirect
 	github.com/go-openapi/swag/conv v0.29.3 // indirect
 	github.com/go-openapi/swag/jsonutils v0.29.3 // indirect
@@ -84,11 +84,11 @@ require (
 	github.com/go-openapi/swag/typeutils v0.29.3 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
 	github.com/gobuffalo/flect v1.0.3 // indirect
-	github.com/google/gnostic-models v0.7.1 // indirect
-	github.com/google/jsonschema-go v0.4.3 // indirect
-	github.com/google/pprof v0.0.0-20261202234627-4b15199a2382 // indirect
+	github.com/google/gnostic-models v0.7.2 // indirect
+	github.com/google/jsonschema-go v0.4.4 // indirect
+	github.com/google/pprof v0.0.0-20261207092506-5fc685c84086 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
-	github.com/joeycumines/go-catrate v0.0.0-20261113052754-abefed04962d // indirect
+	github.com/joeycumines/go-catrate v0.0.0-20261207062514-5e9e8e2e505d // indirect
 	github.com/joeycumines/goroutineid v1.2.0 // indirect
 	github.com/joeycumines/simple-command-output-filter v0.2.1 // indirect
 	github.com/kevinburke/ssh_config v1.6.0 // indirect
@@ -119,8 +119,8 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/exp v0.0.0-20261204235906-32bfc6760be1 // indirect
-	golang.org/x/exp/typeparams v0.0.0-20261204235906-32bfc6760be1 // indirect
+	golang.org/x/exp v0.0.0-20261206190424-7640f1e0f9bf // indirect
+	golang.org/x/exp/typeparams v0.0.0-20261206190424-7640f1e0f9bf // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
@@ -151,9 +151,3 @@ require (
 )
 
 replace github.com/muesli/cancelreader => github.com/joeycumines/go-cancelreader v0.0.0-20261006054419-50bbc8357f95
-
-replace github.com/joeycumines/goja-eventloop => ../go-utilpkg/goja-eventloop
-
-replace github.com/joeycumines/goja => ../go-utilpkg/goja
-
-replace github.com/joeycumines/goja_nodejs => ../go-utilpkg/goja_nodejs

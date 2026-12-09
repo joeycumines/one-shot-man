@@ -11,6 +11,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	apiextensionsapiv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
@@ -388,13 +389,13 @@ func TestNormalizeLFHandlesCRLF(t *testing.T) {
 // loadCRDRootSchema decodes the openAPIV3Schema of one CRD's single version as
 // the versioned apiextensions type, which is the only shape that carries the
 // x-kubernetes-validations json tag.
-func loadCRDRootSchema(t *testing.T, file string) apiextensionsv1.JSONSchemaProps {
+func loadCRDRootSchema(t *testing.T, file string) apiextensionsapiv1.JSONSchemaProps {
 	t.Helper()
 	var crd struct {
 		Spec struct {
 			Versions []struct {
 				Schema struct {
-					OpenAPIV3Schema apiextensionsv1.JSONSchemaProps `json:"openAPIV3Schema"`
+					OpenAPIV3Schema apiextensionsapiv1.JSONSchemaProps `json:"openAPIV3Schema"`
 				} `json:"schema"`
 			} `json:"versions"`
 		} `json:"spec"`

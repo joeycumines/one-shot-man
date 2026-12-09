@@ -25,6 +25,13 @@ func parseTerminalBuffer(buffer string) []string {
 	cursorRow := 0
 	cursorCol := 0
 
+	// scrollTop and scrollBottom bound the region a line feed scrolls,
+	// 0-indexed and inclusive. A DECSTBM sequence sets the region; while it
+	// is unset the parser keeps growing the screen on overflow, which lets
+	// callers model content taller than the terminal as buffer rows.
+	scrollTop, scrollBottom := 0, len(screen)-1
+	scrollRegionSet := false
+
 	i := 0
 	for i < len(buffer) {
 		switch buffer[i] {
@@ -197,7 +204,42 @@ func parseTerminalBuffer(buffer string) []string {
 							cursorRow = 0
 						}
 						cursorCol = 0
-					case 'r': // Set Scroll Region (DECSTBM) - ignore for now
+					case 'r': // Set Scroll Region (DECSTBM)
+						// A scroll region restricts line feeds to scrolling
+						// only the rows between top and bottom (1-indexed,
+						// inclusive), leaving rows outside it untouched. The
+						// textarea component scrolls its own content this way,
+						// so ignoring the sequence reconstructs a screen that
+						// drifts by one row per scroll. Reset to the full
+						// screen when the parameters are absent or empty.
+						scrollTop, scrollBottom = 0, len(screen)-1
+						if params.String() != "" {
+							parts := strings.SplitN(params.String(), ";", 3)
+							if len(parts) >= 1 && parts[0] != "" {
+								if n, err := strconv.Atoi(parts[0]); err == nil && n > 0 {
+									scrollTop = n - 1
+								}
+							}
+							if len(parts) >= 2 && parts[1] != "" {
+								if n, err := strconv.Atoi(parts[1]); err == nil && n > 0 {
+									scrollBottom = n - 1
+								}
+							}
+						}
+						// Normalize and clamp the bounds to the screen.
+						if scrollTop < 0 {
+							scrollTop = 0
+						}
+						if scrollBottom >= len(screen) {
+							scrollBottom = len(screen) - 1
+						}
+						if scrollBottom < scrollTop {
+							scrollTop, scrollBottom = 0, len(screen)-1
+						}
+						scrollRegionSet = true
+						// Per DECSTBM, setting the region homes the cursor.
+						cursorRow = 0
+						cursorCol = 0
 					case 'p': // DECRQM response / other - ignore
 					case 'u': // Kitty keyboard / cursor restore - ignore
 					case 'Z': // Cursor Backward Tabulation (CBT)
@@ -263,7 +305,20 @@ func parseTerminalBuffer(buffer string) []string {
 			cursorCol = 0
 			i++
 		case '\n': // Line feed
-			cursorRow++
+			// Inside an explicit scroll region, a line feed at the bottom
+			// row scrolls only the region's rows up by one; rows outside
+			// the region stay put. Without a region the screen grows on
+			// overflow, as before.
+			if scrollRegionSet && cursorRow == scrollBottom && scrollBottom > scrollTop {
+				for r := scrollTop; r < scrollBottom; r++ {
+					copy(screen[r], screen[r+1])
+				}
+				for c := range screen[scrollBottom] {
+					screen[scrollBottom][c] = ' '
+				}
+			} else {
+				cursorRow++
+			}
 			cursorCol = 0 // Also reset column for text files without explicit \r
 			i++
 		case '\t': // Tab

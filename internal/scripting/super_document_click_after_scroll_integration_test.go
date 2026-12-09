@@ -5,7 +5,6 @@ package scripting
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,18 +12,31 @@ import (
 	"github.com/joeycumines/one-shot-man/internal/testutil"
 )
 
-func waitForBufferContains(ctx context.Context, cp *termtest.Console, target string, timeout time.Duration) error {
+// waitForBufferContains polls the VT-parsed terminal screen for a substring.
+// Raw byte matching is wrong for Bubble Tea v2: the renderer emits per-cell
+// style escapes and backspace overwrites, so consecutive text never appears
+// contiguously in the PTY byte stream even though it is on screen.
+func waitForBufferContains(ctx context.Context, mouse *MouseTestAPI, target string, timeout time.Duration) error {
+	if _, err := waitForElement(ctx, mouse, target, timeout); err != nil {
+		return fmt.Errorf("timeout waiting for %q", target)
+	}
+	return nil
+}
+
+// waitForElement polls the VT-parsed screen until target appears, returning its
+// location or nil on timeout.
+func waitForElement(ctx context.Context, mouse *MouseTestAPI, target string, timeout time.Duration) (*ElementLocation, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if strings.Contains(cp.String(), target) {
-			return nil
+		if loc := mouse.FindElement(target); loc != nil {
+			return loc, nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("timeout waiting for %q", target)
+			return nil, ctx.Err()
 		case <-ticker.C:
 		}
 	}
@@ -104,7 +116,7 @@ func TestSuperDocument_ClickAfterAutoScrollPlacesCursorCorrectly(t *testing.T) {
 
 	// Wait for the marker to appear in the buffer before attempting to click
 	// This ensures typing is complete and the content is rendered
-	if err := waitForBufferContains(ctx, cp, marker, 20*time.Second); err != nil {
+	if err := waitForBufferContains(ctx, mouse, marker, 20*time.Second); err != nil {
 		t.Fatalf("Marker never appeared after typing: %v\nBuffer: %q", err, cp.String())
 	}
 
@@ -122,38 +134,38 @@ func TestSuperDocument_ClickAfterAutoScrollPlacesCursorCorrectly(t *testing.T) {
 	// Uses DockerClickSyncDelay to compensate for environment-specific timing.
 	time.Sleep(testutil.DockerClickSyncDelay)
 
-	// Insert text at click position and submit form
+	// Insert text at click position. The click above places the cursor where
+	// the marker is drawn, so the following text must land at or after the
+	// marker on the rendered editor screen. Assert on the VT-parsed screen,
+	// not the raw PTY byte stream: Bubble Tea v2 emits per-cell style escapes
+	// and backspace overwrites, so contiguous text never appears in the bytes.
 	insert := "-INSERTED-"
 	for _, ch := range insert {
 		sendKey(t, cp, string(ch))
 		time.Sleep(ptyCharDelay)
 	}
 
-	// Tab to Submit and press Enter
+	markerLoc, err := waitForElement(ctx, mouse, marker, 5*time.Second)
+	if err != nil {
+		t.Fatalf("Marker %q not visible in the editor after the click: %v", marker, err)
+	}
+	insertLoc, err := waitForElement(ctx, mouse, insert, 5*time.Second)
+	if err != nil {
+		t.Fatalf("Inserted text %q not visible in the editor after typing: %v", insert, err)
+	}
+	if insertLoc.Row < markerLoc.Row {
+		t.Fatalf("Inserted text (row %d) appears above the marker (row %d) - the click targeted the wrong line",
+			insertLoc.Row, markerLoc.Row)
+	}
+
+	// Tab to Submit and press Enter.
 	sendKey(t, cp, "\t")
 	time.Sleep(50 * time.Millisecond)
 	snap = cp.Snapshot()
 	sendKey(t, cp, "\r")
 
-	// Verify the submitted document contains both the marker and the inserted text
+	// The document was submitted: the list view reports one document.
 	expect(snap, "Documents: 1", 5*time.Second)
-	// Wait for marker & insert anywhere in the buffer (robust against snapshot boundaries)
-	if err := waitForBufferContains(ctx, cp, marker, 5*time.Second); err != nil {
-		t.Fatalf("Expected %q in buffer: %v\nBuffer: %q", marker, err, cp.String())
-	}
-	if err := waitForBufferContains(ctx, cp, insert, 5*time.Second); err != nil {
-		t.Fatalf("Expected %q in buffer: %v\nBuffer: %q", insert, err, cp.String())
-	}
-
-	// Proximity sanity check: inserted text should appear after marker
-	buf := cp.String()
-	if idxMarker := strings.Index(buf, marker); idxMarker >= 0 {
-		if idxInsert := strings.Index(buf, insert); idxInsert >= 0 {
-			if idxInsert < idxMarker {
-				t.Fatalf("Inserted text appears before marker in buffer - likely click targeted wrong line\nBuffer: %q", buf)
-			}
-		}
-	}
 
 	// Quit
 	sendKey(t, cp, "q")

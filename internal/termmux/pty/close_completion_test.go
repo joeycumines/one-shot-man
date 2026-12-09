@@ -177,8 +177,8 @@ func TestProcess_CloseAbortsSeparateOutputBeforeSignal(t *testing.T) {
 			if signal != syscall.SIGTERM {
 				t.Errorf("unexpected signal: %v", signal)
 			}
-			if _, err := output.Stat(); !errors.Is(err, os.ErrClosed) {
-				t.Errorf("output was not closed before console signaling: %v", err)
+			if _, err := output.Stat(); err == nil {
+				t.Errorf("output was not closed before console signaling")
 			}
 			if _, err := input.Stat(); err != nil {
 				t.Errorf("input was released before console shutdown: %v", err)
@@ -189,8 +189,12 @@ func TestProcess_CloseAbortsSeparateOutputBeforeSignal(t *testing.T) {
 		if err := proc.Close(); err != nil {
 			t.Fatalf("Close failed or closed output twice: %v", err)
 		}
-		if _, err := input.Stat(); !errors.Is(err, os.ErrClosed) {
-			t.Fatalf("Close retained input: %v", err)
+		// A closed *os.File fails Stat with a platform-specific error: Unix
+		// reports os.ErrClosed, while Windows reports an invalid-handle
+		// *PathError that errors.Is(err, os.ErrClosed) does not match. Any
+		// Stat error therefore means the file was released.
+		if _, err := input.Stat(); err == nil {
+			t.Fatalf("Close retained input")
 		}
 		if err := proc.Close(); err != nil {
 			t.Fatalf("repeated Close changed its result: %v", err)

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	osexec "os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -18,8 +20,29 @@ import (
 // before its first user instruction runs. Closing the job on every exit path
 // makes the process-tree lifetime explicit and prevents descendants from
 // escaping containment during the attach/resume window.
+//
+// For cmd.exe (and its .bat/.cmd script hosts) it also supplies a raw command
+// line. Go's default Windows quoting targets CommandLineToArgvW, but cmd.exe
+// parses its command line with its own rules: escaping a compound command such
+// as `cd /d "dir" && "exe" args` through CommandLineToArgvW rules corrupts the
+// quoting, and cmd.exe fails with "The filename, directory name, or volume
+// label syntax is incorrect." Passing the caller's arguments verbatim (joined
+// by spaces, per cmd.exe's own convention) preserves the intended quoting.
 func setProcAttr(cmd *osexec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+	attr := &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+	if isCmdExe(cmd.Path) && len(cmd.Args) > 1 {
+		// cmd.Args[0] is the program name; the remaining elements are the raw
+		// command line cmd.exe must parse itself.
+		attr.CmdLine = strings.Join(cmd.Args[1:], " ")
+	}
+	cmd.SysProcAttr = attr
+}
+
+// isCmdExe reports whether path names cmd.exe (case-insensitively, with or
+// without its extension), matching how Windows resolves the program name.
+func isCmdExe(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	return base == "cmd" || base == "cmd.exe"
 }
 
 func closeProcessTreeAfterReap(cmd *osexec.Cmd, tree processTree, closeErr error) error {

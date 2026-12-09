@@ -199,6 +199,13 @@ type Script struct {
 	Path        string
 	Content     string
 	Description string
+	// Compiled optionally carries a precompiled program to run instead of
+	// parsing Content. A goja.Program is immutable and not bound to a runtime,
+	// so callers that load the same source into many runtimes (the test
+	// harnesses) can compile once and reuse it. ExecuteScript still performs
+	// its full execution-context setup; only the parse/compile step is
+	// skipped. When nil, Content is compiled (or RunString'd) as before.
+	Compiled *goja.Program
 }
 
 // engineOptions holds optional configuration for engine creation.
@@ -669,7 +676,14 @@ func (e *Engine) ExecuteScript(script *Script) error {
 		// correct directory for relative require() calls, while keeping the script in global
 		// scope (no module wrapper) so existing behavior is fully preserved.
 		// For inline/embedded scripts, use RunString as before.
-		if script.Path != "" && script.Path != "<string>" {
+		// A caller-supplied precompiled program (Script.Compiled) skips parsing:
+		// it is immutable and reusable across runtimes, so a harness that loads
+		// the same source into many engines compiles it once.
+		if script.Compiled != nil {
+			if _, runErr := vm.RunProgram(script.Compiled); runErr != nil {
+				return fmt.Errorf("script execution failed: %w", runErr)
+			}
+		} else if script.Path != "" && script.Path != "<string>" {
 			absPath, absErr := filepath.Abs(script.Path)
 			if absErr != nil {
 				return fmt.Errorf("failed to resolve script path: %w", absErr)

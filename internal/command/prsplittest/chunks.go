@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+
+	"github.com/joeycumines/goja"
 )
 
 type manifestChunk struct {
@@ -24,6 +26,15 @@ var (
 	chunkSources map[string]string // chunk ID → JS source
 	chunkNames   []string          // manifest-ordered chunk IDs
 	chunkErr     error
+
+	// compiledOnce guards compiledChunks. Chunks are compiled at most once per
+	// test binary: a goja.Program is immutable and runnable on any number of
+	// runtimes, so every engine the suite builds reuses the same program
+	// instead of re-parsing ~1.1MB of JavaScript. Under -race this removes the
+	// dominant per-engine cost and its garbage.
+	compiledOnce   sync.Once
+	compiledChunks map[string]*goja.Program
+	compiledErr    error
 )
 
 // CommandDir returns the absolute path to internal/command/ by navigating
@@ -73,6 +84,38 @@ func discoverChunks() (map[string]string, []string, error) {
 		}
 	})
 	return chunkSources, chunkNames, chunkErr
+}
+
+// compiledChunk returns the precompiled program for a chunk, compiling it on
+// first use and caching it for the lifetime of the test binary. Chunk sources
+// are identical across engines, so one *goja.Program serves every engine the
+// suite builds. The returned program is immutable and safe to run on any
+// runtime.
+func compiledChunk(name string) (*goja.Program, error) {
+	compiledOnce.Do(func() {
+		sources, names, err := discoverChunks()
+		if err != nil {
+			compiledErr = err
+			return
+		}
+		compiledChunks = make(map[string]*goja.Program, len(names))
+		for _, n := range names {
+			prg, cerr := goja.Compile("pr-split/"+n, sources[n], false)
+			if cerr != nil {
+				compiledErr = cerr
+				return
+			}
+			compiledChunks[n] = prg
+		}
+	})
+	if compiledErr != nil {
+		return nil, compiledErr
+	}
+	prg, ok := compiledChunks[name]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return prg, nil
 }
 
 // AllChunkNames returns all chunk IDs in manifest order.

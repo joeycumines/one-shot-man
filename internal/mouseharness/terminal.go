@@ -207,11 +207,11 @@ func parseTerminalBuffer(buffer string) []string {
 					case 'r': // Set Scroll Region (DECSTBM)
 						// A scroll region restricts line feeds to scrolling
 						// only the rows between top and bottom (1-indexed,
-						// inclusive), leaving rows outside it untouched. The
-						// textarea component scrolls its own content this way,
-						// so ignoring the sequence reconstructs a screen that
-						// drifts by one row per scroll. Reset to the full
-						// screen when the parameters are absent or empty.
+						// inclusive), leaving rows outside it untouched.
+						// termmux reserves a status line by pinning the
+						// region above it; ignoring the sequence reconstructs
+						// a screen that drifts a row per scroll. Reset to the
+						// full screen when the parameters are absent or empty.
 						scrollTop, scrollBottom = 0, len(screen)-1
 						if params.String() != "" {
 							parts := strings.SplitN(params.String(), ";", 3)

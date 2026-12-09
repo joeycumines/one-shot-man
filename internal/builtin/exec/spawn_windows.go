@@ -21,19 +21,23 @@ import (
 // makes the process-tree lifetime explicit and prevents descendants from
 // escaping containment during the attach/resume window.
 //
-// For cmd.exe (and its .bat/.cmd script hosts) it also supplies a raw command
-// line. Go's default Windows quoting targets CommandLineToArgvW, but cmd.exe
-// parses its command line with its own rules: escaping a compound command such
-// as `cd /d "dir" && "exe" args` through CommandLineToArgvW rules corrupts the
+// For cmd.exe it also supplies a raw command line. Go's default Windows
+// quoting targets CommandLineToArgvW, but cmd.exe parses its command line with
+// its own rules: escaping a compound command such as
+// `cd /d "dir" && "exe" args` through CommandLineToArgvW rules corrupts the
 // quoting, and cmd.exe fails with "The filename, directory name, or volume
-// label syntax is incorrect." Passing the caller's arguments verbatim (joined
-// by spaces, per cmd.exe's own convention) preserves the intended quoting.
+// label syntax is incorrect." Passing the full command line verbatim (program
+// name, then the caller's arguments joined by spaces, per cmd.exe's own
+// convention) preserves the intended quoting.
+//
+// SysProcAttr.CmdLine replaces the whole line CreateProcess hands the child, so
+// it must still begin with the program-name token. Only that token is escaped
+// (it may be a path with spaces); everything after it is parsed by cmd.exe
+// itself, so it is joined unmodified.
 func setProcAttr(cmd *osexec.Cmd) {
 	attr := &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
 	if isCmdExe(cmd.Path) && len(cmd.Args) > 1 {
-		// cmd.Args[0] is the program name; the remaining elements are the raw
-		// command line cmd.exe must parse itself.
-		attr.CmdLine = strings.Join(cmd.Args[1:], " ")
+		attr.CmdLine = syscall.EscapeArg(cmd.Args[0]) + " " + strings.Join(cmd.Args[1:], " ")
 	}
 	cmd.SysProcAttr = attr
 }

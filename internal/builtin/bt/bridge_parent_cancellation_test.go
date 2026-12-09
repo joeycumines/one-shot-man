@@ -44,7 +44,11 @@ func TestBridgeParentCancellationClosesAdmissionBeforeStopCallback(t *testing.T)
 		cancelParent()
 		bridge.Stop()
 		stopLoop()
-		if err := loop.Shutdown(context.Background()); err != nil {
+		// stopLoop cancels the loop's run context, so the loop may already
+		// have reached terminal completion by the time Shutdown runs; in that
+		// state Shutdown reports ErrLoopTerminated, which is success for a
+		// teardown that only wants to be sure the loop is gone.
+		if err := loop.Shutdown(context.Background()); err != nil && !errors.Is(err, goeventloop.ErrLoopTerminated) {
 			t.Error(err)
 		}
 	})

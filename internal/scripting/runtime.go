@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	goeventloop "github.com/joeycumines/go-eventloop"
 	"github.com/joeycumines/goja"
@@ -161,6 +162,17 @@ func NewRuntimeRegistry(ctx context.Context, registry *require.Registry) (*Runti
 	}
 
 	vm := goja.New()
+	// JavaScript RegExp (unlike the RE2-based osm:regexp module) can suffer
+	// catastrophic backtracking: a pattern such as /^(a+)+$/ against
+	// "aaaa...b" runs for effectively forever and a Goja interrupt cannot
+	// preempt it, because the time is spent inside a single regexp2 call with
+	// no JavaScript safe point to poll. Bound every regexp search so a
+	// ReDoS-shaped pattern surfaces as a catchable RangeError instead of
+	// wedging the event loop (and, in tests, the whole test binary). The
+	// regexp2 clock quantises to 100ms, so the limit must sit well above that
+	// to stay meaningful; 1s leaves ordinary patterns untouched while
+	// stopping unbounded backtracking.
+	vm.SetRegexpTimeLimit(time.Second)
 	registry.Enable(vm)
 
 	loopCtx, loopCancel := context.WithCancel(ctx)

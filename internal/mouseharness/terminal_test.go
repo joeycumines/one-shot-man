@@ -3,6 +3,7 @@
 package mouseharness
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -217,6 +218,53 @@ func TestParseTerminalBuffer_ScrollRegion(t *testing.T) {
 		// screen, so the text written there moves up to row 28.
 		assert.Contains(t, screen[28], "BOTTOM")
 	})
+}
+
+func TestParseTerminalBuffer_ScrollRegionWideRows(t *testing.T) {
+	// Rows grow independently past initialCols (100): a row written with
+	// 110 columns must move up whole on scroll. Copying bytes between
+	// variable-length rows truncates a longer source to the destination
+	// width and leaves a stale tail on a longer destination.
+	longA := strings.Repeat("A", 110)
+	longB := strings.Repeat("B", 110)
+
+	t.Run("long source row is not truncated", func(t *testing.T) {
+		buffer := "\x1b[3;6r" + // scroll region: rows 2..5 (0-indexed)
+			"\x1b[5;1HSHORT" +
+			"\x1b[6;1H" + longA + "\r\n" +
+			"\x1b[3;1H"
+		screen := parseTerminalBuffer(buffer)
+
+		assert.Equal(t, longA, screen[4])
+		assert.Equal(t, "", screen[5])
+	})
+
+	t.Run("long destination row keeps no stale tail", func(t *testing.T) {
+		buffer := "\x1b[3;6r" + // scroll region: rows 2..5 (0-indexed)
+			"\x1b[5;1H" + longB +
+			"\x1b[6;1HSHORT\r\n" +
+			"\x1b[3;1H"
+		screen := parseTerminalBuffer(buffer)
+
+		assert.Equal(t, "SHORT", screen[4])
+		assert.Equal(t, "", screen[5])
+	})
+}
+
+func TestParseTerminalBuffer_AltScreenResetsScrollRegion(t *testing.T) {
+	// Entering the alternate screen starts from a fresh screen: a scroll
+	// region set on the main screen must not constrain line feeds there.
+	var buffer strings.Builder
+	buffer.WriteString("\x1b[3;6r\x1b[?1049h")
+	for range 40 {
+		buffer.WriteString("x\r\n")
+	}
+	screen := parseTerminalBuffer(buffer.String())
+
+	if len(screen) < 40 {
+		t.Fatalf("screen has %d rows, want at least 40 (alt screen should grow, not scroll a leaked region)", len(screen))
+	}
+	assert.Contains(t, screen[39], "x")
 }
 
 func TestStripANSI(t *testing.T) {

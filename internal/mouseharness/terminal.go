@@ -260,12 +260,16 @@ func parseTerminalBuffer(buffer string) []string {
 					case 'h': // Set mode
 						// Handle alt screen switch: ?1049h or ?47h
 						if strings.Contains(params.String(), "1049") || strings.Contains(params.String(), "47") {
-							// Alt screen: clear the buffer and reset cursor
+							// Alt screen: clear the buffer, reset cursor,
+							// and drop any scroll region set on the main
+							// screen — the alternate screen starts fresh.
 							for r := range screen {
 								for c := range screen[r] {
 									screen[r][c] = ' '
 								}
 							}
+							scrollTop, scrollBottom = 0, len(screen)-1
+							scrollRegionSet = false
 							cursorRow = 0
 							cursorCol = 0
 						}
@@ -310,12 +314,16 @@ func parseTerminalBuffer(buffer string) []string {
 			// the region stay put. Without a region the screen grows on
 			// overflow, as before.
 			if scrollRegionSet && cursorRow == scrollBottom && scrollBottom > scrollTop {
-				for r := scrollTop; r < scrollBottom; r++ {
-					copy(screen[r], screen[r+1])
+				// Move whole rows: row widths vary (each row grows
+				// independently past initialCols), so copying bytes
+				// between rows would truncate a longer source or
+				// leave a stale tail on a longer destination.
+				copy(screen[scrollTop:scrollBottom], screen[scrollTop+1:scrollBottom+1])
+				blank := make([]byte, initialCols)
+				for c := range blank {
+					blank[c] = ' '
 				}
-				for c := range screen[scrollBottom] {
-					screen[scrollBottom][c] = ' '
-				}
+				screen[scrollBottom] = blank
 			} else {
 				cursorRow++
 			}

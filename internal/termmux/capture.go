@@ -959,11 +959,15 @@ drainLoop:
 			break drainLoop
 		}
 	}
-	cs.passthroughWriteMu.Lock()
-	for _, b := range pending {
-		_ = writeOrLog(cfg.Stdout, b, "capture-passthrough-flush")
+	// A nil output intentionally discards the stream, as in outputLoop;
+	// buffered chunks from a fast-exiting child must not dereference it.
+	if cfg.Stdout != nil {
+		cs.passthroughWriteMu.Lock()
+		for _, b := range pending {
+			_ = writeOrLog(cfg.Stdout, b, "capture-passthrough-flush")
+		}
+		cs.passthroughWriteMu.Unlock()
 	}
-	cs.passthroughWriteMu.Unlock()
 	defer cs.deactivatePassthrough()
 
 	// The output dispatcher owns all subsequent forwarding.

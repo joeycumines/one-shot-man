@@ -845,6 +845,47 @@ func TestCaptureSession_Passthrough_ChildExit(t *testing.T) {
 	}
 }
 
+func TestCaptureSession_Passthrough_NilStdoutFastExit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping passthrough integration test in short mode")
+	}
+	t.Parallel()
+	skipIfWindows(t)
+
+	cs := NewCaptureSession(CaptureConfig{
+		Command: "echo",
+		Args:    []string{"nil stdout flush test"},
+	})
+	if err := cs.Start(context.Background()); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer cs.Close()
+
+	// Let the fast-exiting child finish dispatching so its chunk stays
+	// buffered in the now-closed output channel — the flush loop in
+	// Passthrough is the only remaining consumer of that chunk.
+	select {
+	case <-cs.outputDispatchDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("output dispatcher did not finish")
+	}
+
+	// A nil Stdout intentionally discards passthrough output (the output
+	// loop guards for it); the flush of buffered chunks must too.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	reason, err := cs.Passthrough(ctx, PassthroughConfig{
+		Stdin:  strings.NewReader(""),
+		TermFd: -1,
+	})
+	if err != nil {
+		t.Fatalf("Passthrough returned error: %v", err)
+	}
+	if reason != ExitChildExit {
+		t.Fatalf("expected ExitChildExit, got %v", reason)
+	}
+}
+
 func TestCaptureSession_Passthrough_ContextCancel(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping passthrough integration test in short mode")

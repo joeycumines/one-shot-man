@@ -44,16 +44,20 @@ jobs:
             echo "GO_TEST_FLAGS=-count=1 -timeout=40m" >> "$GITHUB_ENV"
             ;;
           Linux)
-            # ubuntu hosted runners are 4 vCPU / 16 GB. Even with -p 2 the
-            # default `go test ./...` still runs every package test binary
-            # concurrently with the heavy internal/command suite under -race,
-            # and the runner is shut down (~exit 143) at ~25 min on every
-            # attempt (runs 48541033066, 48558123507 x4, 48588625331 x2) while
-            # 56 packages are already ok and no test has failed. Serialize
-            # package test binaries on Linux as well: with -p 1 the long
-            # internal/command binary runs alone at the end instead of
-            # overlapping other -race binaries at peak memory.
+            # Every ubuntu attempt so far (runs 48541033066, 48558123507 x4,
+            # 48588625331 x2, 48608753886) died with the runner shutdown
+            # signal (exit 143) at 24-31 min while internal/command was the
+            # only package still running — 56 packages ok, zero --- FAIL —
+            # regardless of -p. The 40m `go test` timeout starts when the
+            # command launches, but with -p 1 internal/command is the last
+            # binary and only starts ~10 min in, so its ~20+ min -race run
+            # pushes the whole job past the ~30 min mark where the hosted
+            # runner is reclaimed. The package simply cannot finish under
+            # -race on a 4-vCPU/16GB ubuntu runner. macOS (12-core) passes
+            # with -race, so keep the race detector there; on Linux run the
+            # full suite without -race, same as Windows.
             echo "GO_TEST_P=-p 1" >> "$GITHUB_ENV"
+            echo "GO_TEST_FLAGS=-count=1 -timeout=40m" >> "$GITHUB_ENV"
             ;;
         esac
     - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

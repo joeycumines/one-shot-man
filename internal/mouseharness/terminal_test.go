@@ -200,7 +200,7 @@ func TestParseTerminalBuffer_ScrollRegion(t *testing.T) {
 
 	t.Run("no region keeps growing the screen", func(t *testing.T) {
 		var buffer string
-		for i := 0; i < 40; i++ {
+		for range 40 {
 			buffer += "x\r\n"
 		}
 		screen := parseTerminalBuffer(buffer)

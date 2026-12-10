@@ -248,8 +248,7 @@ func TestProcess_CloseSignalErrors(t *testing.T) {
 					t.Fatalf("Close hid wait failure: %v", err)
 				}
 				if tc.finish == nil {
-					var timeout *ErrForceKillTimeout
-					if !errors.As(err, &timeout) {
+					if _, ok := errors.AsType[*ErrForceKillTimeout](err); !ok {
 						t.Fatalf("Close hid force timeout: %v", err)
 					}
 				} else if tc.wantSignalErr == nil && tc.waitErr == nil && err != nil {

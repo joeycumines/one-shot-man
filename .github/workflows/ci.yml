@@ -44,13 +44,16 @@ jobs:
             echo "GO_TEST_FLAGS=-count=1 -timeout=40m" >> "$GITHUB_ENV"
             ;;
           Linux)
-            # ubuntu hosted runners are 4 vCPU / 16 GB, but the default -p
-            # lets all package test binaries run concurrently; the heavy
-            # internal/command suite under -race then holds the runner at peak
-            # memory long enough to trip the platform shutdown signal
-            # (~25 min in, exit 143, runs 48541033066/48558123507 x4). Cap
-            # concurrency at 2 so fewer -race binaries overlap.
-            echo "GO_TEST_P=-p 2" >> "$GITHUB_ENV"
+            # ubuntu hosted runners are 4 vCPU / 16 GB. Even with -p 2 the
+            # default `go test ./...` still runs every package test binary
+            # concurrently with the heavy internal/command suite under -race,
+            # and the runner is shut down (~exit 143) at ~25 min on every
+            # attempt (runs 48541033066, 48558123507 x4, 48588625331 x2) while
+            # 56 packages are already ok and no test has failed. Serialize
+            # package test binaries on Linux as well: with -p 1 the long
+            # internal/command binary runs alone at the end instead of
+            # overlapping other -race binaries at peak memory.
+            echo "GO_TEST_P=-p 1" >> "$GITHUB_ENV"
             ;;
         esac
     - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

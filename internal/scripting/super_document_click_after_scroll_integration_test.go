@@ -23,6 +23,30 @@ func waitForBufferContains(ctx context.Context, mouse *MouseTestAPI, target stri
 	return nil
 }
 
+// waitForElementPair polls until both targets appear in the SAME raw buffer
+// snapshot, returning their locations from that snapshot. Locating each in
+// a separate snapshot is a TOCTOU: a scroll between the two polls shifts
+// rows, so the returned rows would not be comparable.
+func waitForElementPair(ctx context.Context, mouse *MouseTestAPI, first, second string, timeout time.Duration) (firstLoc, secondLoc *ElementLocation, err error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		raw := mouse.console.GetBufferRaw()
+		a := mouse.FindElementInBuffer(raw, first)
+		b := mouse.FindElementInBuffer(raw, second)
+		if a != nil && b != nil {
+			return a, b, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
 // waitForElement polls the VT-parsed screen until target appears, returning its
 // location or nil on timeout.
 func waitForElement(ctx context.Context, mouse *MouseTestAPI, target string, timeout time.Duration) (*ElementLocation, error) {
@@ -145,13 +169,9 @@ func TestSuperDocument_ClickAfterAutoScrollPlacesCursorCorrectly(t *testing.T) {
 		time.Sleep(ptyCharDelay)
 	}
 
-	markerLoc, err := waitForElement(ctx, mouse, marker, 5*time.Second)
+	markerLoc, insertLoc, err := waitForElementPair(ctx, mouse, marker, insert, 5*time.Second)
 	if err != nil {
-		t.Fatalf("Marker %q not visible in the editor after the click: %v", marker, err)
-	}
-	insertLoc, err := waitForElement(ctx, mouse, insert, 5*time.Second)
-	if err != nil {
-		t.Fatalf("Inserted text %q not visible in the editor after typing: %v", insert, err)
+		t.Fatalf("Marker %q and inserted text %q not both visible in the editor after typing: %v", marker, insert, err)
 	}
 	if insertLoc.Row < markerLoc.Row {
 		t.Fatalf("Inserted text (row %d) appears above the marker (row %d) - the click targeted the wrong line",

@@ -35,9 +35,11 @@ jobs:
       # plain scalar mapping value here.)
     steps:
     - name: Set test parallelism for Windows
-      if: runner.os == 'Windows'
       shell: bash
-      run: echo "GO_TEST_P=-p 1" >> "$GITHUB_ENV"
+      run: |
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          echo "GO_TEST_P=-p 1" >> "$GITHUB_ENV"
+        fi
     - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
     # Derive the toolchain from go.mod rather than tracking `stable`. CI also
     # runs staticcheck, which go.mod pins in its tool directives, and a `stable`

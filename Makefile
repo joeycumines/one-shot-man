@@ -213,12 +213,12 @@ MAKEFILE_TARGET_PREFIXES ?=
 GO ?= go
 GO_FLAGS ?=
 GO_TEST_FLAGS ?=
-# GO_TEST_P serializes package test binaries (go test -p). CI sets it to 1 on
-# Windows, where concurrent ThreadSanitizer processes exceed the runner's
-# shadow-memory allocation budget (error code 1455) and fail spuriously.
+# GO_TEST_P, when set to a number, limits package test binary parallelism
+# (go test -p N). CI sets it to 1 on Windows and Linux, where concurrent
+# race-detector processes spike peak memory on hosted runners.
 GO_TEST_P ?=
 # callable variables, with param $1 being a go module slug (see go_module_slug_to_path)
-GO_TEST ?= $(GO) -C $(call go_module_slug_to_path,$1) test $(GO_FLAGS) $(GO_TEST_P) $(GO_TEST_FLAGS)
+GO_TEST ?= $(GO) -C $(call go_module_slug_to_path,$1) test $(GO_FLAGS) $(if $(strip $(GO_TEST_P)),-p $(strip $(GO_TEST_P))) $(GO_TEST_FLAGS)
 GO_BUILD ?= $(GO) -C $(call go_module_slug_to_path,$1) build $(GO_FLAGS)
 GO_VET ?= $(GO) -C $(call go_module_slug_to_path,$1) vet $(GO_FLAGS)
 # simple command variables
@@ -401,7 +401,7 @@ endif
 $(eval $(GO_MK_VAR_PREFIX)ALL_TARGETS := $$(addprefix $$(GO_TARGET_PREFIX)all.,$$(GO_MODULE_SLUGS)))
 
 .PHONY: $(GO_TARGET_PREFIX)all
-$(GO_TARGET_PREFIX)all: $($(GO_MK_VAR_PREFIX)ALL_TARGETS) ## Builds, then lints and tests (modules in parallel, two stages).
+$(GO_TARGET_PREFIX)all: $($(GO_MK_VAR_PREFIX)ALL_TARGETS) ## Builds, then lints, then tests (modules in parallel, three stages).
 
 .PHONY: $($(GO_MK_VAR_PREFIX)ALL_TARGETS)
 $($(GO_MK_VAR_PREFIX)ALL_TARGETS): $(GO_TARGET_PREFIX)all.%: $(GO_TARGET_PREFIX)_all__build.% $(GO_TARGET_PREFIX)_all__lint.% $(GO_TARGET_PREFIX)_all__test.%
@@ -415,7 +415,10 @@ $(addprefix $(GO_TARGET_PREFIX)_all__lint.,$(GO_MODULE_SLUGS)): $(GO_TARGET_PREF
 	@$(MAKE) --no-print-directory $(GO_TARGET_PREFIX)lint.$*
 
 .PHONY: $(addprefix $(GO_TARGET_PREFIX)_all__test.,$(GO_MODULE_SLUGS))
-$(addprefix $(GO_TARGET_PREFIX)_all__test.,$(GO_MODULE_SLUGS)): $(GO_TARGET_PREFIX)_all__test.%: $(GO_TARGET_PREFIX)_all__build.%
+# Tests depend on lint (which depends on build), not just build: otherwise
+# `make -j` runs staticcheck concurrently with the test binaries, and their
+# combined peak memory (race binaries especially) can exhaust a small runner.
+$(addprefix $(GO_TARGET_PREFIX)_all__test.,$(GO_MODULE_SLUGS)): $(GO_TARGET_PREFIX)_all__test.%: $(GO_TARGET_PREFIX)_all__lint.%
 	@$(MAKE) --no-print-directory $(GO_TARGET_PREFIX)test.$*
 
 # build, build.<go module slug>

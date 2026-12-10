@@ -22,42 +22,21 @@ jobs:
       # Prevent Go from silently upgrading past the go.mod toolchain installed
       # below (which breaks pinned staticcheck export-data compatibility).
       GOTOOLCHAIN: local
-      # Windows runners ship ~7GB RAM with a small usable address space. Even
-      # with -p 1 (one test binary at a time), a single -race/TSan process
-      # running the heavy internal/command suite has hit ThreadSanitizer's
-      # shadow-memory allocation limit (error code 1455) and failed spuriously
-      # (runs 48541033066, 48551004769). TSan is not supported on Windows at
-      # all, so the race detector is only meaningful on Unix; skip -race on
-      # Windows and keep the full test suite running there. (Set per-OS via a
-      # step below, because GitHub Actions rejects ${{ }} expressions that mix
-      # strings and booleans inside a plain scalar mapping value here.)
+      # The race detector runs on every OS (it supports windows/amd64 and
+      # linux/amd64). Peak memory is controlled two ways instead of dropping
+      # -race: the Makefile runs lint to completion before tests start (so
+      # staticcheck never overlaps race test binaries), and Windows/Linux
+      # serialize test binaries with GO_TEST_P=1 (set per-OS below).
       GO_TEST_FLAGS: -race -count=1 -timeout=40m
     steps:
     - name: Set test flags per OS
       shell: bash
       run: |
         case "${{ runner.os }}" in
-          Windows)
-            # TSan shadow-memory limit (error 1455) on Windows; race detector
-            # is unsupported there anyway. Serialize test binaries.
-            echo "GO_TEST_P=-p 1" >> "$GITHUB_ENV"
-            echo "GO_TEST_FLAGS=-count=1 -timeout=40m" >> "$GITHUB_ENV"
-            ;;
-          Linux)
-            # Every ubuntu attempt so far (runs 48541033066, 48558123507 x4,
-            # 48588625331 x2, 48608753886) died with the runner shutdown
-            # signal (exit 143) at 24-31 min while internal/command was the
-            # only package still running — 56 packages ok, zero --- FAIL —
-            # regardless of -p. The 40m `go test` timeout starts when the
-            # command launches, but with -p 1 internal/command is the last
-            # binary and only starts ~10 min in, so its ~20+ min -race run
-            # pushes the whole job past the ~30 min mark where the hosted
-            # runner is reclaimed. The package simply cannot finish under
-            # -race on a 4-vCPU/16GB ubuntu runner. macOS (12-core) passes
-            # with -race, so keep the race detector there; on Linux run the
-            # full suite without -race, same as Windows.
-            echo "GO_TEST_P=-p 1" >> "$GITHUB_ENV"
-            echo "GO_TEST_FLAGS=-count=1 -timeout=40m" >> "$GITHUB_ENV"
+          Windows|Linux)
+            # One test binary at a time: concurrent race-detector
+            # processes spike peak memory on the smaller hosted runners.
+            echo "GO_TEST_P=1" >> "$GITHUB_ENV"
             ;;
         esac
     - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

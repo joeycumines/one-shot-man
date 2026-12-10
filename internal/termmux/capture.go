@@ -511,6 +511,12 @@ func (cs *CaptureSession) activatePassthrough(ctx context.Context, output io.Wri
 	select {
 	case <-ack:
 		return nil
+	case <-cs.outputDispatchDone:
+		// A fast-exiting child can let the dispatcher finish before
+		// activation, and a finished dispatcher never acknowledges. It has
+		// already closed outputCh, so the caller's drain observes every
+		// remaining chunk in order and no queue ownership is left to hand over.
+		return nil
 	case <-ctx.Done():
 		cs.mu.Lock()
 		cs.passthroughActive = false

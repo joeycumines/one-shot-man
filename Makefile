@@ -213,8 +213,12 @@ MAKEFILE_TARGET_PREFIXES ?=
 GO ?= go
 GO_FLAGS ?=
 GO_TEST_FLAGS ?=
+# GO_TEST_P serializes package test binaries (go test -p). CI sets it to 1 on
+# Windows, where concurrent ThreadSanitizer processes exceed the runner's
+# shadow-memory allocation budget (error code 1455) and fail spuriously.
+GO_TEST_P ?=
 # callable variables, with param $1 being a go module slug (see go_module_slug_to_path)
-GO_TEST ?= $(GO) -C $(call go_module_slug_to_path,$1) test $(GO_FLAGS) $(GO_TEST_FLAGS)
+GO_TEST ?= $(GO) -C $(call go_module_slug_to_path,$1) test $(GO_FLAGS) $(GO_TEST_P) $(GO_TEST_FLAGS)
 GO_BUILD ?= $(GO) -C $(call go_module_slug_to_path,$1) build $(GO_FLAGS)
 GO_VET ?= $(GO) -C $(call go_module_slug_to_path,$1) vet $(GO_FLAGS)
 # simple command variables

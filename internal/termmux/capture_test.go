@@ -1307,6 +1307,52 @@ func TestCaptureSession_Passthrough_NilStdout(t *testing.T) {
 	}
 }
 
+// TestCaptureSession_Passthrough_DispatcherFinishedFirst pins the fast-exit
+// ordering: the child exits and the output dispatcher finishes before
+// Passthrough activates. A finished dispatcher never acknowledges activation,
+// so Passthrough must still deliver the buffered output and report the exit
+// rather than waiting out its context.
+func TestCaptureSession_Passthrough_DispatcherFinishedFirst(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow test in -short mode")
+	}
+	skipIfWindows(t)
+	t.Parallel()
+
+	cs := NewCaptureSession(CaptureConfig{
+		Command: buildEchoProgram(t, "dispatcher-finished-first"),
+	})
+	if err := cs.Start(context.Background()); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer cs.Close()
+
+	select {
+	case <-cs.outputDispatchDone:
+	case <-time.After(30 * time.Second):
+		t.Fatal("output dispatcher did not finish after child exit")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var out bytes.Buffer
+	reason, err := cs.Passthrough(ctx, PassthroughConfig{
+		Stdin:  strings.NewReader(""),
+		Stdout: &out,
+		TermFd: -1,
+	})
+	if err != nil {
+		t.Fatalf("Passthrough returned error: %v", err)
+	}
+	if reason != ExitChildExit {
+		t.Fatalf("reason = %v, want ExitChildExit", reason)
+	}
+	if !strings.Contains(out.String(), "dispatcher-finished-first") {
+		t.Fatalf("stdout = %q, want the child's buffered output", out.String())
+	}
+}
+
 func TestCaptureSession_DrainTimeout_NegativeUsesDefault(t *testing.T) {
 	t.Parallel()
 

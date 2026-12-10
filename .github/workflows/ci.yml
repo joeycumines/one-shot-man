@@ -24,6 +24,13 @@ jobs:
       GOTOOLCHAIN: local
       # Exercise native process and pipe concurrency on every supported OS.
       GO_TEST_FLAGS: -race -count=1 -timeout=40m
+      # Windows runners ship ~7GB RAM with a small usable address space. With
+      # make -j spawning several -race test binaries at once, ThreadSanitizer's
+      # shadow memory (it mmap-reserves gigabytes per process) fails to
+      # allocate (error code 1455) and the package fails spuriously. Serializing
+      # package test binaries keeps one TSan process live at a time; -p is a
+      # build-time parallelism flag of the go command, so it is unaffected.
+      GO_TEST_P: ${{ runner.os == 'Windows' && '-p 1' || '' }}
     steps:
     - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
     # Derive the toolchain from go.mod rather than tracking `stable`. CI also

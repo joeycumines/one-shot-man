@@ -22,17 +22,14 @@ jobs:
       # Prevent Go from silently upgrading past the go.mod toolchain installed
       # below (which breaks pinned staticcheck export-data compatibility).
       GOTOOLCHAIN: local
-      # Exercise native process and pipe concurrency on every supported OS.
-      GO_TEST_FLAGS: -race -count=1 -timeout=40m
-      # Windows runners ship ~7GB RAM with a small usable address space. With
-      # make -j spawning several -race test binaries at once, ThreadSanitizer's
-      # shadow memory (it mmap-reserves gigabytes per process) fails to
-      # allocate (error code 1455) and the package fails spuriously. Serializing
-      # package test binaries keeps one TSan process live at a time; -p is a
-      # build-time parallelism flag of the go command, so it is unaffected.
-      # (Set per-OS below via the conditional step env, because GitHub Actions
-      # rejects `${{ ... }}` expressions that mix strings and booleans inside a
-      # plain scalar mapping value here.)
+      # Windows runners ship ~7GB RAM with a small usable address space. Even
+      # with -p 1 (one test binary at a time), a single -race/TSan process
+      # running the heavy internal/command suite has hit ThreadSanitizer's
+      # shadow-memory allocation limit (error code 1455) and failed spuriously
+      # (runs 48541033066, 48551004769). TSan is not supported on Windows at
+      # all, so the race detector is only meaningful on Unix; skip -race on
+      # Windows and keep the full test suite running there.
+      GO_TEST_FLAGS: ${{ runner.os == 'Windows' && '-count=1 -timeout=40m' || '-race -count=1 -timeout=40m' }}
     steps:
     - name: Set test parallelism for Windows
       shell: bash

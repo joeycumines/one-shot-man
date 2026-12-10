@@ -33,13 +33,26 @@ jobs:
       # strings and booleans inside a plain scalar mapping value here.)
       GO_TEST_FLAGS: -race -count=1 -timeout=40m
     steps:
-    - name: Set test flags for Windows
+    - name: Set test flags per OS
       shell: bash
       run: |
-        if [ "${{ runner.os }}" = "Windows" ]; then
-          echo "GO_TEST_P=-p 1" >> "$GITHUB_ENV"
-          echo "GO_TEST_FLAGS=-count=1 -timeout=40m" >> "$GITHUB_ENV"
-        fi
+        case "${{ runner.os }}" in
+          Windows)
+            # TSan shadow-memory limit (error 1455) on Windows; race detector
+            # is unsupported there anyway. Serialize test binaries.
+            echo "GO_TEST_P=-p 1" >> "$GITHUB_ENV"
+            echo "GO_TEST_FLAGS=-count=1 -timeout=40m" >> "$GITHUB_ENV"
+            ;;
+          Linux)
+            # ubuntu hosted runners are 4 vCPU / 16 GB, but the default -p
+            # lets all package test binaries run concurrently; the heavy
+            # internal/command suite under -race then holds the runner at peak
+            # memory long enough to trip the platform shutdown signal
+            # (~25 min in, exit 143, runs 48541033066/48558123507 x4). Cap
+            # concurrency at 2 so fewer -race binaries overlap.
+            echo "GO_TEST_P=-p 2" >> "$GITHUB_ENV"
+            ;;
+        esac
     - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
     # Derive the toolchain from go.mod rather than tracking `stable`. CI also
     # runs staticcheck, which go.mod pins in its tool directives, and a `stable`

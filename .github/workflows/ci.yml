@@ -28,14 +28,17 @@ jobs:
       # shadow-memory allocation limit (error code 1455) and failed spuriously
       # (runs 48541033066, 48551004769). TSan is not supported on Windows at
       # all, so the race detector is only meaningful on Unix; skip -race on
-      # Windows and keep the full test suite running there.
-      GO_TEST_FLAGS: ${{ runner.os == 'Windows' && '-count=1 -timeout=40m' || '-race -count=1 -timeout=40m' }}
+      # Windows and keep the full test suite running there. (Set per-OS via a
+      # step below, because GitHub Actions rejects ${{ }} expressions that mix
+      # strings and booleans inside a plain scalar mapping value here.)
+      GO_TEST_FLAGS: -race -count=1 -timeout=40m
     steps:
-    - name: Set test parallelism for Windows
+    - name: Set test flags for Windows
       shell: bash
       run: |
         if [ "${{ runner.os }}" = "Windows" ]; then
           echo "GO_TEST_P=-p 1" >> "$GITHUB_ENV"
+          echo "GO_TEST_FLAGS=-count=1 -timeout=40m" >> "$GITHUB_ENV"
         fi
     - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
     # Derive the toolchain from go.mod rather than tracking `stable`. CI also

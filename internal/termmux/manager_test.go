@@ -2441,8 +2441,12 @@ func TestCaptureSession_RowsCols(t *testing.T) {
 		t.Skip("skipping slow test in -short mode")
 	}
 	t.Parallel()
+	// Use an idle program that stays alive: the echo helper exits immediately,
+	// and on Windows an exited ConPTY leaves the session without a pseudoconsole
+	// to resize, so Resize would report pty.ErrNotSupported depending on when
+	// the child exits relative to the call. A live child keeps the PTY valid.
 	cs := NewCaptureSession(CaptureConfig{
-		Command: buildEchoProgram(t, "test"),
+		Command: buildIdleProgram(t),
 		Rows:    30,
 		Cols:    120,
 	})

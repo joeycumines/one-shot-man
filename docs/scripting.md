@@ -41,10 +41,17 @@ so its final value is available after terminal completion.
 
 Go hosts should use `Engine.Close()`, `Runtime.Close()`, or the context supplied
 at construction to cancel execution. Shutdown cancels native operations and
-requests interruption of active JavaScript so pending execution can complete.
+permanently aborts JavaScript execution. Queued callbacks cannot restart the
+runtime after the active script unwinds. Concurrent `Close()` callers join the
+same terminal cleanup, including tracked native workers.
 Caller cancellation remains an error, and ordinary script or callback failures
 are preserved. The runtime's final status comes from the adapter and does not
 depend on a script-visible exit listener.
+
+JavaScript cancellation cannot preempt a Go function that is already running.
+Native extensions must observe their supplied context and return so shutdown
+can join them. Cancellation does not execute script exit listeners; normal
+`process.exit()` and natural completion retain their exit-listener behavior.
 
 For hosts using the low-level `Loop()` accessor, a direct loop shutdown does not
 carry a host cancellation cause. Clean loop completion can retain an already

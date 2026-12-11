@@ -53,8 +53,12 @@ type Process struct {
 	writeFile         *os.File // Separate write pipe for ConPTY (Windows); nil on Unix where ptyFile is bidirectional.
 	ttyFile           *os.File // Slave PTY fd, kept alive to prevent macOS EIO data loss. May be nil.
 	closed            bool
+	closeComplete     chan struct{}
+	closeErr          error // immutable after closeComplete closes
 	draining          bool
 	done              chan struct{}
+	processRelease    func() error // immutable: released only by the native waiter
+	tree              *ownedProcessTree
 	exitCode          int
 	exitErr           error
 	cmd               processHandle // Platform-specific process handle.
@@ -306,6 +310,24 @@ func (p *Process) Wait() (int, error) {
 	return p.exitCode, p.exitErr
 }
 
+// finishWait releases the native wait's handle before confirming process-tree
+// termination. Keeping our own process reference alive can prevent Windows job
+// accounting from reaching zero. Close must never release a handle beneath an
+// active native wait, even when Close reaches its force-kill deadline.
+func (p *Process) finishWait() {
+	var err error
+	if p.processRelease != nil {
+		err = p.processRelease()
+	}
+	if p.tree != nil {
+		err = errors.Join(err, p.tree.close(p.closeForceWait))
+	}
+	p.mu.Lock()
+	p.exitErr = errors.Join(p.exitErr, err)
+	p.mu.Unlock()
+	close(p.done)
+}
+
 // IsAlive returns true if the child process is still running.
 func (p *Process) IsAlive() bool {
 	select {
@@ -351,13 +373,24 @@ func (p *Process) ClosePseudoConsole() {
 // Close terminates the child process and releases the PTY.
 // It sends SIGTERM, waits up to CloseGracePeriod, then sends SIGKILL.
 // If the process survives SIGKILL for CloseForceWait, ErrForceKillTimeout is returned.
-// Close is idempotent — subsequent calls return nil.
+// Concurrent and subsequent calls join the same teardown and return its
+// recorded result. A reaper failure is a close failure: a completed wait
+// operation does not by itself confirm that the child terminated.
+// Close abandons pending output capture. With separate input/output pipes
+// (ConPTY), it closes output before signaling so console shutdown cannot wait
+// indefinitely for a reader that the caller has already stopped.
 func (p *Process) Close() error {
 	p.mu.Lock()
-	if p.closed {
+	if complete := p.closeComplete; complete != nil {
 		p.mu.Unlock()
-		return nil
+		<-complete
+		return p.closeErr
 	}
+	p.closeComplete = make(chan struct{})
+	complete := p.closeComplete
+	p.closeErr = errors.New("pty: teardown did not complete")
+	defer close(complete)
+	var err error
 	p.closed = true
 	cmd := p.cmd
 	f := p.ptyFile
@@ -393,46 +426,73 @@ func (p *Process) Close() error {
 	// this platform. On Unix writeFile is always nil, so this is a no-op
 	// for Windows.
 	if tty != nil {
-		_ = tty.Close()
+		err = errors.Join(err, tty.Close())
+	}
+	if wf != nil && f != nil {
+		// ConPTY uses a separate output pipe. ClosePseudoConsole may flush
+		// final output synchronously, so its output must be closed or drained
+		// before any console-close signal. Explicit Close aborts capture;
+		// the post-exit ClosePseudoConsole API still preserves its flush path.
+		err = errors.Join(err, f.Close())
+		f = nil
 	}
 
 	// Try graceful shutdown first.
 	forceKillTimedOut := false
+	var termErr, killErr error
 	if p.IsAlive() {
-		_ = cmd.Signal(syscall.SIGTERM)
+		termErr = cmd.Signal(syscall.SIGTERM)
 
 		select {
 		case <-p.done:
 			// Process exited gracefully.
 		case <-time.After(graceWait):
 			// Force kill.
-			_ = cmd.Signal(syscall.SIGKILL)
+			killErr = cmd.Signal(syscall.SIGKILL)
 			select {
 			case <-p.done:
 			case <-time.After(forceWait):
-				// Do not block forever — the process may be wedged
-				// in an unreapable state on some platforms.
-				forceKillTimedOut = true
+				select {
+				case <-p.done:
+				default:
+					// Do not block forever — the process may be wedged
+					// in an unreapable state on some platforms.
+					forceKillTimedOut = true
+				}
 			}
 		}
 	}
 
 	// Platform-specific cleanup (e.g., ConPTY handle on Windows).
-	p.platformClose()
+	err = errors.Join(err, p.platformClose())
 
 	// Close write pipe (ConPTY input on Windows), then master.
 	if wf != nil {
-		_ = wf.Close()
+		err = errors.Join(err, wf.Close())
 	}
-	closeErr := f.Close()
+	if f != nil {
+		err = errors.Join(err, f.Close())
+	}
+	waitSucceeded := false
 	if forceKillTimedOut {
-		timeoutErr := &ErrForceKillTimeout{Wait: forceWait}
-		if closeErr != nil {
-			return fmt.Errorf("%w: %v", timeoutErr, closeErr)
-		}
-		return timeoutErr
+		err = errors.Join(err, &ErrForceKillTimeout{Wait: forceWait})
+	} else {
+		p.mu.Lock()
+		waitErr := p.exitErr
+		p.mu.Unlock()
+		err = errors.Join(err, waitErr)
+		waitSucceeded = waitErr == nil
 	}
-	return closeErr
+	for _, result := range []struct {
+		name string
+		err  error
+	}{{"SIGTERM", termErr}, {"SIGKILL", killErr}} {
+		if result.err != nil && !(waitSucceeded && isCompletedProcessSignalError(result.err)) {
+			err = errors.Join(err, fmt.Errorf("pty: send %s during close: %w", result.name, result.err))
+		}
+	}
+	p.closeErr = err
+	return err
 }
 
 // parseSignal converts a signal name string to an os.Signal.

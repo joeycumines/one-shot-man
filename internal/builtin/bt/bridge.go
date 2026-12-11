@@ -38,6 +38,9 @@ type Bridge struct {
 	// Lifecycle context for Done() channel
 	ctx    context.Context
 	cancel context.CancelFunc
+	// parentCtx closes admission immediately when the owning engine cancels,
+	// independently of when its AfterFunc gets scheduled to call Stop.
+	parentCtx context.Context
 
 	// manager aggregates all Tickers created via newTicker.
 	// It is stopped when the Bridge is stopped.
@@ -76,11 +79,12 @@ func newBridgeWithLoop(ctx context.Context, loop *goeventloop.Loop, vm *goja.Run
 	childCtx, cancel := context.WithCancel(context.Background())
 
 	b := &Bridge{
-		loop:    loop,
-		vm:      vm,
-		ctx:     childCtx,
-		cancel:  cancel,
-		manager: bt.NewManager(),
+		loop:      loop,
+		vm:        vm,
+		ctx:       childCtx,
+		cancel:    cancel,
+		parentCtx: ctx,
+		manager:   bt.NewManager(),
 	}
 
 	// Mark as started (event loop should already be running)
@@ -177,6 +181,7 @@ globalThis.bt = {
 //
 // IMPORTANT: Stop does NOT wait for in-flight Run operations to complete.
 // Operations that were already scheduled may still execute after Stop returns.
+// Cancellation of the owning context discards callbacks that have not started.
 // Callers should not assume that no more work will happen after Stop returns.
 //
 // The shutdown sequence is:
@@ -282,6 +287,9 @@ func (b *Bridge) GetLifecycleSnapshot() (doneClosed bool, isRunning bool) {
 //
 // IMPORTANT: All goja.Runtime operations must happen inside this callback.
 func (b *Bridge) Run(fn func(*goja.Runtime)) bool {
+	if b.parentCtx.Err() != nil {
+		return false
+	}
 	b.mu.RLock()
 	if !b.started || b.stopped {
 		b.mu.RUnlock()
@@ -291,12 +299,18 @@ func (b *Bridge) Run(fn func(*goja.Runtime)) bool {
 
 	vm := b.vm
 	err := b.loop.Submit(func() {
+		if b.parentCtx.Err() != nil {
+			return
+		}
 		fn(vm)
 	})
 	return err == nil
 }
 
 func (b *Bridge) executeScheduled(ctx context.Context, fn func(*goja.Runtime) error) error {
+	if err := b.parentCtx.Err(); err != nil {
+		return err
+	}
 	b.mu.RLock()
 	if !b.started || b.stopped {
 		b.mu.RUnlock()
@@ -316,6 +330,12 @@ func (b *Bridge) executeScheduled(ctx context.Context, fn func(*goja.Runtime) er
 	var state atomic.Uint32 // 0 pending, 1 running, 2 cancelled
 	submitErr := b.loop.Submit(func() {
 		b.mu.Lock()
+		if err := b.parentCtx.Err(); err != nil {
+			state.Store(2)
+			b.mu.Unlock()
+			errCh <- err
+			return
+		}
 		if state.Load() != 0 || !b.started || b.stopped {
 			b.mu.Unlock()
 			if err := ctx.Err(); err != nil {
@@ -386,6 +406,9 @@ func runSyncCallback(vm *goja.Runtime, fn func(*goja.Runtime) error) (err error)
 // RunSync schedules a function on the event loop and waits for completion.
 // If already on the event loop callback owner goroutine, it executes inline.
 func (b *Bridge) RunSync(ctx context.Context, fn func(*goja.Runtime) error) error {
+	if err := b.parentCtx.Err(); err != nil {
+		return err
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -409,6 +432,9 @@ func (b *Bridge) RunSync(ctx context.Context, fn func(*goja.Runtime) error) erro
 // fn is executed directly against currentVM (or b.vm if currentVM is nil).
 // Otherwise, it schedules on the loop and waits.
 func (b *Bridge) TryRunSync(ctx context.Context, currentVM *goja.Runtime, fn func(*goja.Runtime) error) error {
+	if err := b.parentCtx.Err(); err != nil {
+		return err
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

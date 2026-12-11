@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	goeventloop "github.com/joeycumines/go-eventloop"
 	"github.com/joeycumines/goja"
@@ -109,8 +110,9 @@ type Runtime struct {
 	stopped bool
 
 	// ctx releases dependent work without waiting for terminal completion.
-	ctx    context.Context
-	cancel context.CancelCauseFunc
+	ctx       context.Context
+	cancel    context.CancelCauseFunc
+	parentCtx context.Context
 }
 
 // errRuntimeExit marks clean loop completion with a recorded script status or
@@ -160,6 +162,17 @@ func NewRuntimeRegistry(ctx context.Context, registry *require.Registry) (*Runti
 	}
 
 	vm := goja.New()
+	// JavaScript RegExp (unlike the RE2-based osm:regexp module) can suffer
+	// catastrophic backtracking: a pattern such as /^(a+)+$/ against
+	// "aaaa...b" runs for effectively forever and a Goja interrupt cannot
+	// preempt it, because the time is spent inside a single regexp2 call with
+	// no JavaScript safe point to poll. Bound every regexp search so a
+	// ReDoS-shaped pattern surfaces as a catchable RangeError instead of
+	// wedging the event loop (and, in tests, the whole test binary). The
+	// regexp2 clock quantises to 100ms, so the limit must sit well above that
+	// to stay meaningful; 1s leaves ordinary patterns untouched while
+	// stopping unbounded backtracking.
+	vm.SetRegexpTimeLimit(time.Second)
 	registry.Enable(vm)
 
 	loopCtx, loopCancel := context.WithCancel(ctx)
@@ -174,6 +187,7 @@ func NewRuntimeRegistry(ctx context.Context, registry *require.Registry) (*Runti
 		registry:      registry,
 		ctx:           childCtx,
 		cancel:        cancel,
+		parentCtx:     ctx,
 		loopCancel:    loopCancel,
 		done:          make(chan struct{}),
 		bootstrapDone: make(chan struct{}),
@@ -257,14 +271,19 @@ func NewRuntimeRegistry(ctx context.Context, registry *require.Registry) (*Runti
 		// Engine contexts also observe the cancellation below. The owner has
 		// already returned, so retire the shared hook before waking them.
 		rt.interruptOnce.Do(func() {})
-		if runErr != nil && runErr != context.Canceled {
+		if runErr != nil && runErr != context.Canceled && runErr != context.DeadlineExceeded {
 			// Report unexpected loop exit
 			slog.Error("eventloop terminated unexpectedly", "error", runErr)
 		}
 		// Graceful Loop.Run does not wait for Promisify workers to finish.
 		// Cancel their lifecycle here: waiting for adapter.Done would make
 		// an idle BubbleTea worker wait for the join that waits for it.
-		if runErr == nil {
+		if callerErr := ctx.Err(); callerErr != nil {
+			// A parent's cancellation callbacks may still be propagating to
+			// our sibling contexts. Its published error already rules out a
+			// clean script completion, even when Run won the auto-exit race.
+			rt.cancel(callerErr)
+		} else if runErr == nil {
 			_, codeSet := rt.ExitCode()
 			if codeSet || rt.processExitRequested.Load() {
 				rt.cancel(errRuntimeExit)
@@ -286,10 +305,46 @@ func NewRuntimeRegistry(ctx context.Context, registry *require.Registry) (*Runti
 	return rt, nil
 }
 
-// interrupt gives host cancellation one VM interrupt, even when both the
-// engine and runtime lifecycle are cancelled during the same teardown.
+// interrupt closes JavaScript admission and permanently aborts this runtime.
+// Normal terminal completion retires the hook before cancelling dependents,
+// preserving the distinction between script exit and host cancellation.
 func (rt *Runtime) interrupt(err error) {
-	rt.interruptOnce.Do(func() { rt.vm.Interrupt(err) })
+	rt.interruptOnce.Do(func() {
+		if err == context.Canceled && context.Cause(rt.ctx) == context.DeadlineExceeded {
+			err = context.DeadlineExceeded
+		}
+		if abortErr := rt.adapter.Abort(err); abortErr != nil && !errors.Is(abortErr, goeventloop.ErrLoopTerminated) {
+			slog.Error("runtime abort failed", "error", abortErr)
+		}
+	})
+}
+
+// hostCancellationCause preserves the first local cancellation while observing
+// a caller deadline that has published before its child propagation runs.
+func (rt *Runtime) hostCancellationCause() error {
+	if err := runtimeContextError(rt.ctx); err != nil {
+		return err
+	}
+	if rt.parentCtx != nil {
+		if err := rt.parentCtx.Err(); err != nil {
+			return err
+		}
+	}
+	return context.Canceled
+}
+
+// A local cancellation that publishes an already-expired caller deadline uses
+// WithCancelCause: Context.Err is Canceled while its recorded cause is DeadlineExceeded.
+// Keep that deadline visible to host execution callers. Other causes retain the
+// Context.Err contract, including the private normal script completion cause.
+func runtimeContextError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		if err == context.Canceled && context.Cause(ctx) == context.DeadlineExceeded {
+			return context.DeadlineExceeded
+		}
+		return err
+	}
+	return nil
 }
 
 // ExitCode returns the adapter's current script exit status. It is safe to call
@@ -302,19 +357,16 @@ func (rt *Runtime) ExitCode() (int, bool) {
 	return rt.adapter.ExitCode()
 }
 
-// Close gracefully shuts down the runtime and event loop.
-// It cancels the loop context and waits for the loop goroutine to return.
+// Close cancels native work, aborts JavaScript, and joins terminal completion.
+// Concurrent callers join the same owner exit and native worker shutdown.
 func (rt *Runtime) Close() error {
 	rt.mu.Lock()
-	if rt.stopped {
-		rt.mu.Unlock()
-		return nil
-	}
 	rt.stopped = true
 	// Publish host cancellation before releasing the bootstrap token. On an
 	// otherwise idle loop, releasing it first can let auto-exit publish a
 	// script-status cause before Close records who cancelled the runtime.
-	rt.cancel(context.Canceled)
+	cause := rt.hostCancellationCause()
+	rt.cancel(cause)
 
 	// Release the bootstrap token under the same mutex used by Wait. Close and
 	// Wait may race, but the channel must be closed exactly once.
@@ -324,6 +376,9 @@ func (rt *Runtime) Close() error {
 		close(rt.bootstrapDone)
 	}
 	rt.mu.Unlock()
+	// Do not rely on scheduling the context AfterFunc: the permanent abort
+	// must be requested before Close waits for a busy JavaScript owner.
+	rt.interrupt(cause)
 
 	// Stop the event loop
 	if rt.loopCancel != nil {
@@ -427,6 +482,9 @@ func (rt *Runtime) Run(fn func(vm *goja.Runtime)) bool {
 
 	vm := rt.vm
 	return rt.loop.Submit(func() {
+		if rt.ctx.Err() != nil {
+			return
+		}
 		fn(vm)
 	}) == nil
 }
@@ -440,7 +498,11 @@ func (rt *Runtime) RunSync(ctx context.Context, fn func(vm *goja.Runtime) error)
 func runSyncCallback(fn func(*goja.Runtime) error, vm *goja.Runtime) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("synchronous runtime callback panicked: %v", recovered)
+			if cause, ok := recovered.(error); ok {
+				err = fmt.Errorf("synchronous runtime callback panicked: %w", cause)
+			} else {
+				err = fmt.Errorf("synchronous runtime callback panicked: %v", recovered)
+			}
 		}
 	}()
 	return fn(vm)
@@ -461,7 +523,17 @@ func (rt *Runtime) TryRunSync(ctx context.Context, currentVM *goja.Runtime, fn f
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := ctx.Err(); err != nil {
+	callerError := ctx.Err
+	if ctx == rt.ctx {
+		// Internal execution uses the deadline cause that Close may have
+		// published before propagation. External caller contexts retain their
+		// own Err contract, including WithCancelCause's Canceled result.
+		callerError = func() error { return runtimeContextError(rt.ctx) }
+	}
+	if err := callerError(); err != nil {
+		return err
+	}
+	if err := runtimeContextError(rt.ctx); err != nil {
 		return err
 	}
 
@@ -480,11 +552,19 @@ func (rt *Runtime) TryRunSync(ctx context.Context, currentVM *goja.Runtime, fn f
 	var state atomic.Uint32 // 0 pending, 1 running, 2 cancelled
 	submitErr := rt.loop.Submit(func() {
 		if !state.CompareAndSwap(0, 1) {
-			if err := ctx.Err(); err != nil {
+			if err := callerError(); err != nil {
 				errCh <- err
 			} else {
 				errCh <- errors.New("runtime stopped before synchronous task started")
 			}
+			return
+		}
+		if err := runtimeContextError(rt.ctx); err != nil {
+			errCh <- err
+			return
+		}
+		if err := callerError(); err != nil {
+			errCh <- err
 			return
 		}
 		errCh <- runSyncCallback(fn, vm)
@@ -500,14 +580,14 @@ func (rt *Runtime) TryRunSync(ctx context.Context, currentVM *goja.Runtime, fn f
 		if state.CompareAndSwap(0, 2) {
 			// The callback has not started, so it is safe to let the queued
 			// trampoline observe cancellation and skip VM access.
-			return ctx.Err()
+			return callerError()
 		}
 		// Once the callback owns Goja, RunSync must not return until that
 		// callback has released the VM. Returning here would permit the
 		// caller to race a still-running callback with later VM operations.
 		err := <-errCh
 		if err == nil {
-			return ctx.Err()
+			return callerError()
 		}
 		return err
 	case <-rt.Done():

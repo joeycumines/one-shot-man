@@ -13,19 +13,24 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
+var conPTYKernel32 = windows.NewLazySystemDLL("kernel32.dll")
+
 // windowsProcessHandle wraps a Windows process handle created via
 // CreateProcess with a ConPTY pseudoconsole attached.
 type windowsProcessHandle struct {
 	process   windows.Handle
+	thread    windows.Handle // retained only when the initial CloseHandle failed
 	pid       uint32
 	conPTY    windows.Handle // pseudoconsole handle; zero when closed
 	inputRead windows.Handle // PTY-side input read handle; kept open for ConPTY's reader thread
 	mu        sync.Mutex     // guards conPTY against concurrent close/Signal
+	tree      *ownedProcessTree
 }
 
 // closeConPTY closes the pseudoconsole handle if not already closed.
@@ -35,7 +40,7 @@ type windowsProcessHandle struct {
 // ClosePseudoConsole severs the pipe and the child fails to initialize
 // (STATUS_DLL_INIT_FAILED 0xC0000142, observed as exit 3221225794 in
 // TestProcess_ClosePseudoConsole_ConPTY). inputRead is closed only during
-// final teardown after <-done (see platformClose).
+// explicit console teardown (see platformClose).
 func (h *windowsProcessHandle) closeConPTY() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -49,15 +54,19 @@ func (h *windowsProcessHandle) closeConPTY() {
 // reader thread. It is separated from closeConPTY so that
 // platformClosePseudoConsole can flush the ConPTY output pipe (via
 // ClosePseudoConsole) without severing the input pipe while the child is
-// still running. Only platformClose (after <-p.done) should close
-// inputRead to avoid premature STATUS_DLL_INIT_FAILED.
-func (h *windowsProcessHandle) closeInputRead() {
+// still running. Only platformClose, after closing the pseudoconsole, should
+// close inputRead to avoid premature STATUS_DLL_INIT_FAILED.
+func (h *windowsProcessHandle) closeInputRead() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.inputRead != 0 {
-		windows.CloseHandle(h.inputRead)
+		err := windows.CloseHandle(h.inputRead)
 		h.inputRead = 0
+		if err != nil {
+			return fmt.Errorf("pty: close console input handle: %w", err)
+		}
 	}
+	return nil
 }
 
 func (h *windowsProcessHandle) Wait() error {
@@ -83,17 +92,109 @@ func (h *windowsProcessHandle) Signal(sig os.Signal) error {
 		h.mu.Unlock()
 		h.closeConPTY()
 		if alreadyClosed {
-			return windows.TerminateProcess(h.process, 1)
+			return h.terminate()
 		}
 		return nil
 	default:
 		// SIGKILL, SIGINT, SIGHUP, etc. — force terminate.
-		return windows.TerminateProcess(h.process, 1)
+		return h.terminate()
 	}
+}
+
+func (h *windowsProcessHandle) terminate() error {
+	// Console closure can block while ConPTY flushes output. Its mutex must
+	// never prevent cancellation from terminating the job during that wait.
+	return h.tree.kill()
 }
 
 func (h *windowsProcessHandle) Pid() int {
 	return int(h.pid)
+}
+
+func isCompletedProcessSignalError(err error) bool {
+	// A released job has already recorded its teardown result. Access denied
+	// from TerminateJobObject is an actual failure, unlike the documented
+	// already-exited-process result of TerminateProcess.
+	return errors.Is(err, os.ErrProcessDone)
+}
+
+func closeWindowsHandle(name string, handle windows.Handle) error {
+	if handle != 0 {
+		if err := windows.CloseHandle(handle); err != nil {
+			return fmt.Errorf("pty: close %s handle: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// windowsJobAccounting matches JOBOBJECT_BASIC_ACCOUNTING_INFORMATION. The
+// four LARGE_INTEGER values are followed by four DWORD values on both Windows
+// architectures; in particular ActiveProcesses is a 32-bit count, not a PID.
+type windowsJobAccounting struct {
+	totalUserTime            int64
+	totalKernelTime          int64
+	periodUserTime           int64
+	periodKernelTime         int64
+	totalPageFaultCount      uint32
+	totalProcesses           uint32
+	activeProcesses          uint32
+	totalTerminatedProcesses uint32
+}
+
+func newWindowsProcessTree() (windows.Handle, *ownedProcessTree, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, nil, fmt.Errorf("pty: create job: %w", err)
+	}
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		return 0, nil, errors.Join(fmt.Errorf("pty: configure job: %w", err), closeWindowsHandle("job", job))
+	}
+	tree := &ownedProcessTree{
+		terminate: func() error { return windows.TerminateJobObject(job, 1) },
+		empty: func() (bool, error) {
+			var accounting windowsJobAccounting
+			err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation,
+				uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil)
+			return accounting.activeProcesses == 0, err
+		},
+		release: func() error { return windows.CloseHandle(job) },
+	}
+	return job, tree, nil
+}
+
+// rollbackSuspendedProcess owns a primary thread that has not run user code.
+// It still reports every teardown failure, but a failed rollback cannot have
+// spawned descendants or accessed files in the requested working directory.
+func rollbackSuspendedProcess(pi windows.ProcessInformation, job windows.Handle, budget time.Duration) error {
+	killErr := windows.TerminateProcess(pi.Process, 1)
+	var milliseconds uint64
+	if budget > 0 {
+		milliseconds = uint64(budget / time.Millisecond)
+		if budget%time.Millisecond != 0 {
+			milliseconds++
+		}
+	}
+	if milliseconds >= uint64(windows.INFINITE) {
+		milliseconds = uint64(windows.INFINITE) - 1
+	}
+	event, waitErr := windows.WaitForSingleObject(pi.Process, uint32(milliseconds))
+	if waitErr != nil {
+		waitErr = fmt.Errorf("pty: wait for suspended-process rollback: %w", waitErr)
+	} else if event != windows.WAIT_OBJECT_0 {
+		waitErr = fmt.Errorf("pty: suspended-process rollback unconfirmed (wait event %d)", event)
+	}
+	if killErr != nil {
+		if waitErr == nil && errors.Is(killErr, windows.ERROR_ACCESS_DENIED) {
+			killErr = nil // TerminateProcess raced a confirmed process exit.
+		} else {
+			killErr = fmt.Errorf("pty: terminate suspended process: %w", killErr)
+		}
+	}
+	return errors.Join(killErr, waitErr, closeWindowsHandle("primary thread", pi.Thread),
+		closeWindowsHandle("process", pi.Process), closeWindowsHandle("job", job))
 }
 
 // Spawn allocates a ConPTY pseudoconsole and starts the given command.
@@ -104,13 +205,32 @@ func (h *windowsProcessHandle) Pid() int {
 // child. Process.ptyFile is the output read end; Process.writeFile is
 // the input write end.
 func Spawn(ctx context.Context, cfg SpawnConfig) (*Process, error) {
+	return spawnConPTY(ctx, cfg, func(name string) error {
+		return conPTYKernel32.NewProc(name).Find()
+	}, windows.CreatePipe)
+}
+
+func spawnConPTY(ctx context.Context, cfg SpawnConfig, findAPI func(string) error,
+	createPipe func(*windows.Handle, *windows.Handle, *windows.SecurityAttributes, uint32) error,
+) (*Process, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if cfg.Command == "" {
 		return nil, errors.New("pty: command is required")
 	}
 	cfg.applyDefaults()
+	// x/sys's ConPTY wrappers call LazyProc.Addr, which panics when the
+	// procedure is absent. Resolve the entire lifecycle before allocating
+	// pipes: a host may lack creation, resizing, or the teardown operation.
+	for _, name := range []string{"CreatePseudoConsole", "ResizePseudoConsole", "ClosePseudoConsole"} {
+		if err := findAPI(name); err != nil {
+			return nil, fmt.Errorf("pty: resolve ConPTY procedure %s: %w", name, err)
+		}
+	}
 
 	// Create two anonymous pipes for ConPTY I/O.
 	// Input pipe: parent writes → inputWriteHandle, child reads ← inputReadHandle.
@@ -118,13 +238,12 @@ func Spawn(ctx context.Context, cfg SpawnConfig) (*Process, error) {
 	var inputReadHandle, inputWriteHandle windows.Handle
 	var outputReadHandle, outputWriteHandle windows.Handle
 
-	if err := windows.CreatePipe(&inputReadHandle, &inputWriteHandle, nil, 0); err != nil {
+	if err := createPipe(&inputReadHandle, &inputWriteHandle, nil, 0); err != nil {
 		return nil, fmt.Errorf("pty: CreatePipe (input): %w", err)
 	}
-	if err := windows.CreatePipe(&outputReadHandle, &outputWriteHandle, nil, 0); err != nil {
-		windows.CloseHandle(inputReadHandle)
-		windows.CloseHandle(inputWriteHandle)
-		return nil, fmt.Errorf("pty: CreatePipe (output): %w", err)
+	if err := createPipe(&outputReadHandle, &outputWriteHandle, nil, 0); err != nil {
+		return nil, errors.Join(fmt.Errorf("pty: CreatePipe (output): %w", err),
+			closeWindowsHandle("input read", inputReadHandle), closeWindowsHandle("input write", inputWriteHandle))
 	}
 
 	// Create the pseudoconsole. ConPTY reads from inputReadHandle and
@@ -132,24 +251,28 @@ func Spawn(ctx context.Context, cfg SpawnConfig) (*Process, error) {
 	size := windows.Coord{X: int16(cfg.Cols), Y: int16(cfg.Rows)}
 	var pconsole windows.Handle
 	if err := windows.CreatePseudoConsole(size, inputReadHandle, outputWriteHandle, 0, &pconsole); err != nil {
-		windows.CloseHandle(inputReadHandle)
-		windows.CloseHandle(inputWriteHandle)
-		windows.CloseHandle(outputReadHandle)
-		windows.CloseHandle(outputWriteHandle)
-		return nil, fmt.Errorf("pty: CreatePseudoConsole: %w", err)
+		return nil, errors.Join(fmt.Errorf("pty: CreatePseudoConsole: %w", err),
+			closeWindowsHandle("input read", inputReadHandle), closeWindowsHandle("input write", inputWriteHandle),
+			closeWindowsHandle("output read", outputReadHandle), closeWindowsHandle("output write", outputWriteHandle))
 	}
 
 	// Close the PTY-end output handle — the ConPTY has its own copy.
 	// Keep inputReadHandle open for the ConPTY's input reader thread.
-	windows.CloseHandle(outputWriteHandle)
+	if err := closeWindowsHandle("output write", outputWriteHandle); err != nil {
+		outputErr := closeWindowsHandle("output read", outputReadHandle)
+		windows.ClosePseudoConsole(pconsole)
+		return nil, errors.Join(err, outputErr,
+			closeWindowsHandle("input read", inputReadHandle), closeWindowsHandle("input write", inputWriteHandle))
+	}
 
 	proc, err := spawnWithConPTY(ctx, cfg, pconsole, inputWriteHandle, outputReadHandle, inputReadHandle)
 	if err != nil {
+		// Abort capture before console teardown; ClosePseudoConsole can flush
+		// synchronously even when the primary thread was never resumed.
+		outputErr := closeWindowsHandle("output read", outputReadHandle)
 		windows.ClosePseudoConsole(pconsole)
-		windows.CloseHandle(inputReadHandle)
-		windows.CloseHandle(inputWriteHandle)
-		windows.CloseHandle(outputReadHandle)
-		return nil, err
+		return nil, errors.Join(err, outputErr,
+			closeWindowsHandle("input read", inputReadHandle), closeWindowsHandle("input write", inputWriteHandle))
 	}
 	return proc, nil
 }
@@ -281,28 +404,45 @@ func spawnWithConPTY(ctx context.Context, cfg SpawnConfig, pconsole, inputWrite,
 	}
 	var pi windows.ProcessInformation
 
-	// SecurityAttributes with InheritHandle=1 for process/thread handles,
-	// matching the charmbracelet/x/conpty reference implementation.
-	pSec := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), InheritHandle: 1}
-	tSec := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), InheritHandle: 1}
+	// No handle is inheritable. The primary thread remains suspended until
+	// assignment to our non-breakaway job succeeds, so user code cannot spawn
+	// descendants outside the container during admission.
+	job, tree, err := newWindowsProcessTree()
+	if err != nil {
+		return nil, err
+	}
 
 	if err := windows.CreateProcess(
 		nil,        // lpApplicationName — parsed from cmdLine
 		cmdLinePtr, // lpCommandLine
-		pSec,       // lpProcessAttributes
-		tSec,       // lpThreadAttributes
+		nil,        // lpProcessAttributes
+		nil,        // lpThreadAttributes
 		false,      // bInheritHandles
-		windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT,
+		windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT,
 		envBlock, // lpEnvironment
 		dirPtr,   // lpCurrentDirectory
 		&si.StartupInfo,
 		&pi,
 	); err != nil {
-		return nil, fmt.Errorf("pty: CreateProcess %q: %w", cfg.Command, err)
+		return nil, errors.Join(fmt.Errorf("pty: CreateProcess %q: %w", cfg.Command, err), closeWindowsHandle("job", job))
 	}
-
-	// The thread handle is not needed.
-	windows.CloseHandle(pi.Thread)
+	if err := windows.AssignProcessToJobObject(job, pi.Process); err != nil {
+		return nil, errors.Join(fmt.Errorf("pty: assign process to job: %w", err), rollbackSuspendedProcess(pi, job, cfg.CloseForceWait))
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(err, rollbackSuspendedProcess(pi, job, cfg.CloseForceWait))
+	}
+	previous, err := windows.ResumeThread(pi.Thread)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("pty: resume primary thread: %w", err), rollbackSuspendedProcess(pi, job, cfg.CloseForceWait))
+	}
+	if previous > 1 {
+		return nil, errors.Join(fmt.Errorf("pty: primary thread remained suspended (count %d)", previous), rollbackSuspendedProcess(pi, job, cfg.CloseForceWait))
+	}
+	// User code now owns resources. Any later startup diagnostic must travel
+	// with the returned Process; returning a nil owner would permit callers to
+	// release its working directory while the child is still running.
+	startupErr := closeWindowsHandle("primary thread", pi.Thread)
 
 	// Wrap pipe handles as os.File for Go's I/O runtime.
 	outputFile := os.NewFile(uintptr(outputRead), "|0")
@@ -313,6 +453,10 @@ func spawnWithConPTY(ctx context.Context, cfg SpawnConfig, pconsole, inputWrite,
 		pid:       pi.ProcessId,
 		conPTY:    pconsole,
 		inputRead: inputRead,
+		tree:      tree,
+	}
+	if startupErr != nil {
+		handle.thread = pi.Thread
 	}
 	done := make(chan struct{})
 
@@ -321,42 +465,45 @@ func spawnWithConPTY(ctx context.Context, cfg SpawnConfig, pconsole, inputWrite,
 		writeFile:         inputFile,
 		done:              done,
 		cmd:               handle,
+		tree:              tree,
+		processRelease:    handle.releaseProcess,
 		exitCode:          -1,
 		writeTimeout:      cfg.WriteTimeout,
 		closeGracefulWait: cfg.CloseGracePeriod,
 		closeForceWait:    cfg.CloseForceWait,
 	}
+	var cancelErr error
+	cancelDone := make(chan struct{})
+	stopCancel := context.AfterFunc(ctx, func() {
+		defer close(cancelDone)
+		cancelErr = handle.Signal(syscall.SIGKILL)
+	})
 
 	// Background goroutine: wait for process exit and extract exit code.
-	// NOTE: The process handle is NOT closed here — platformClose() handles
-	// that after Close() has finished signaling, preventing use-after-close
-	// races between Signal() calls and handle cleanup.
+	// The waiter owns the process handle through status collection and the
+	// cancellation hook. finishWait releases it, terminates any remaining job
+	// members, and confirms job completion before publishing done.
 	go func() {
-		defer close(done)
+		defer proc.finishWait()
 		waitErr := handle.Wait()
 
 		var exitCode uint32
 		if waitErr == nil {
-			_ = windows.GetExitCodeProcess(handle.process, &exitCode)
+			if err := windows.GetExitCodeProcess(handle.process, &exitCode); err != nil {
+				waitErr = fmt.Errorf("pty: GetExitCodeProcess: %w", err)
+			}
 		}
-
+		if !stopCancel() {
+			<-cancelDone
+		}
 		proc.mu.Lock()
 		defer proc.mu.Unlock()
 		if waitErr != nil {
 			proc.exitCode = -1
-			proc.exitErr = waitErr
 		} else {
 			proc.exitCode = int(exitCode)
 		}
-	}()
-
-	// Context cancellation goroutine.
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = handle.Signal(syscall.SIGKILL)
-		case <-done:
-		}
+		proc.exitErr = errors.Join(waitErr, cancelErr, startupErr)
 	}()
 
 	return proc, nil
@@ -379,21 +526,24 @@ func (p *Process) platformResize(rows, cols uint16) error {
 	return windows.ResizePseudoConsole(h.conPTY, size)
 }
 
-// platformClose releases the ConPTY and process handles. Called by
-// Close() AFTER <-p.done ensures the wait goroutine has finished,
-// making the process handle safe to close. It closes the pseudoconsole
-// first and then the retained inputRead handle; deferring inputRead until
-// after the child has terminated avoids severing the input pipe while
-// the ConPTY's reader thread is still active (see closeConPTY).
-func (p *Process) platformClose() {
+// platformClose releases the console's handles. The process handle has a
+// separate owner: even when Close reaches its force-kill deadline, the native
+// waiter and cancellation callback must finish before that handle is released.
+func (p *Process) platformClose() error {
 	if h, ok := p.cmd.(*windowsProcessHandle); ok {
 		h.closeConPTY()
-		h.closeInputRead()
-		if h.process != 0 {
-			_ = windows.CloseHandle(h.process)
-			h.process = 0
-		}
+		return h.closeInputRead()
 	}
+	return nil
+}
+
+func (h *windowsProcessHandle) releaseProcess() error {
+	// Only the native waiter calls this, after GetExitCodeProcess and after
+	// joining cancellation. Signals use the job, never this released handle.
+	err := errors.Join(closeWindowsHandle("primary thread", h.thread), closeWindowsHandle("process", h.process))
+	h.thread = 0
+	h.process = 0
+	return err
 }
 
 // platformClosePseudoConsole closes the ConPTY pseudoconsole handle

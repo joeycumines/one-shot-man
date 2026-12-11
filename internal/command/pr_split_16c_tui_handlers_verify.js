@@ -463,7 +463,8 @@
         return [s, tea.tick(1, 'verify-branch')];
     }
 
-    // Verification owns the first session close, including after natural EOF.
+    // Verification retains the shared session-close result, including after
+    // natural EOF. Raw close and unregister join the same native teardown.
     // A registration that settles after cleanup started still owns its native
     // ID, but has no authority to change a replacement run or remove worktrees.
     function registerVerifySession(s, session, branchName, worktreeDir) {

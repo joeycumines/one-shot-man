@@ -3,6 +3,7 @@ package termmux
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -72,14 +73,18 @@ type CaptureSession struct {
 	proc     *pty.Process
 
 	// Lifecycle state.
-	started  bool
-	closed   bool
-	paused   bool
-	done     chan struct{} // closed when reader goroutine exits
-	doneOnce sync.Once
-	cancel   context.CancelFunc
-	exitCode int
-	exitErr  error
+	started       bool
+	closed        bool
+	paused        bool
+	startDone     chan struct{} // closes after Spawn and reader installation finish
+	startFailure  error         // abnormal startup; retained by Wait and Close
+	closeComplete chan struct{}
+	closeErr      error         // immutable after closeComplete closes
+	done          chan struct{} // closed when reader goroutine exits
+	doneOnce      sync.Once
+	cancel        context.CancelFunc
+	exitCode      int
+	exitErr       error
 
 	// Terminal dimensions (may change via Resize).
 	rows int
@@ -170,23 +175,71 @@ func waitClosed(ctx context.Context, ch <-chan struct{}) bool {
 // SIGKILL to the child. Start may be called only once; subsequent calls
 // return an error.
 func (cs *CaptureSession) Start(ctx context.Context) error {
+	return cs.start(ctx, pty.Spawn)
+}
+
+func (cs *CaptureSession) start(ctx context.Context, spawn func(context.Context, pty.SpawnConfig) (*pty.Process, error)) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// A caller-supplied Context may run code during propagation. Keep that
+	// outside the session lock and before admitting a start operation.
+	childCtx, cancel := context.WithCancel(ctx)
 	cs.mu.Lock()
 	if cs.started {
 		cs.mu.Unlock()
+		cancel()
 		return errors.New("capture: already started")
 	}
 	if cs.closed {
 		cs.mu.Unlock()
+		cancel()
 		return errors.New("capture: session is closed")
 	}
 	cs.started = true
+	cs.startDone = make(chan struct{})
+	startDone := cs.startDone
+	cs.cancel = cancel
 	cs.mu.Unlock()
+	completed, readerStarted := false, false
+	defer func() {
+		if completed {
+			return
+		}
+		// A native panic or Goexit bypasses the returned-error path. Preserve
+		// its unwind semantics while releasing admission and recording that
+		// unreturned resources cannot be certified as cleaned up.
+		failure := errors.New("capture: startup did not complete; native cleanup is unconfirmed")
+		cs.mu.Lock()
+		cs.startFailure = failure
+		cs.exitCode = -1
+		cs.exitErr = errors.Join(cs.exitErr, failure)
+		proc := cs.proc
+		cs.mu.Unlock()
+		cancel()
+		if !readerStarted {
+			if proc == nil {
+				cs.closeDone()
+			} else {
+				// No reader owns completion yet. Wait independently of Close:
+				// a close timeout must not publish a still-live process as done.
+				go func() {
+					code, err := proc.Wait()
+					cs.mu.Lock()
+					cs.exitCode = code
+					cs.exitErr = errors.Join(err, cs.startFailure)
+					cs.mu.Unlock()
+					cs.closeDone()
+				}()
+			}
+		}
+		// A concurrent Close may already be waiting here. Publish ownership
+		// and failure before releasing it, then join its one teardown result.
+		close(startDone)
+		_ = cs.Close()
+	}()
 
-	childCtx, cancel := context.WithCancel(ctx)
-	proc, err := pty.Spawn(childCtx, pty.SpawnConfig{
+	proc, err := spawn(childCtx, pty.SpawnConfig{
 		Command:    cs.cfg.Command,
 		Args:       cs.cfg.Args,
 		Dir:        cs.cfg.Dir,
@@ -205,8 +258,15 @@ func (cs *CaptureSession) Start(ctx context.Context) error {
 		cs.exitErr = err
 		cs.closeDone()
 		cs.mu.Unlock()
+		completed = true
+		close(startDone)
 		return err
 	}
+	// Transfer ownership before reader setup can unwind. Close waits for the
+	// start barrier, so it cannot dispose this process during installation.
+	cs.mu.Lock()
+	cs.proc = proc
+	cs.mu.Unlock()
 
 	// Finish installing the process and reader under one lock. Close may race
 	// with Spawn; once proc is visible it must also be able to cancel the
@@ -214,20 +274,7 @@ func (cs *CaptureSession) Start(ctx context.Context) error {
 	readerCtx, readerCancel := context.WithCancel(childCtx)
 	reader := ptyio.NewBufferedReader(proc.File(), 16)
 	cs.mu.Lock()
-	if cs.closed {
-		// Close may have observed the pre-spawn state, leaving no reader loop
-		// to close done. Roll back the started state and publish completion so
-		// Wait and Done remain well-defined for this failed start.
-		cs.closeDone()
-		cs.mu.Unlock()
-		readerCancel()
-		cancel()
-		_ = proc.Close()
-		_, _ = proc.Wait()
-		return errors.New("capture: session was closed while starting")
-	}
-	cs.proc = proc
-	cs.cancel = cancel
+	closed := cs.closed
 	cs.reader = reader
 	cs.readerCtx = readerCtx
 	cs.readerCancel = readerCancel
@@ -261,7 +308,16 @@ func (cs *CaptureSession) Start(ctx context.Context) error {
 	// Reader() channel. The reader goroutine also captures exit status
 	// before signaling completion, ensuring Wait() always returns the
 	// correct exit code.
+	readerStarted = true
 	go cs.readerLoop()
+	completed = true
+	close(startDone)
+	if closed {
+		// Close owns rollback as well as ordinary teardown. Joining it here
+		// preserves a failed termination instead of dropping its error or
+		// reporting completion before the newly spawned child is stopped.
+		return errors.Join(errors.New("capture: session was closed while starting"), cs.Close())
+	}
 
 	return nil
 }
@@ -298,7 +354,7 @@ func (cs *CaptureSession) readerLoop() {
 	code, err := cs.proc.Wait()
 	cs.mu.Lock()
 	cs.exitCode = code
-	cs.exitErr = err
+	cs.exitErr = errors.Join(err, cs.startFailure)
 	cs.mu.Unlock()
 
 	cs.outputMu.Lock()
@@ -454,6 +510,12 @@ func (cs *CaptureSession) activatePassthrough(ctx context.Context, output io.Wri
 	cs.signalOutputMode()
 	select {
 	case <-ack:
+		return nil
+	case <-cs.outputDispatchDone:
+		// A fast-exiting child can let the dispatcher finish before
+		// activation, and a finished dispatcher never acknowledges. It has
+		// already closed outputCh, so the caller's drain observes every
+		// remaining chunk in order and no queue ownership is left to hand over.
 		return nil
 	case <-ctx.Done():
 		cs.mu.Lock()
@@ -660,45 +722,65 @@ func (cs *CaptureSession) Done() <-chan struct{} {
 }
 
 // Close terminates the child process (if running) and releases resources.
-// Close is idempotent — subsequent calls return nil.
+// Concurrent and subsequent calls wait for the same teardown and return its
+// recorded result. Close also cancels and joins an in-flight Start before
+// releasing the process and reader it installed.
 func (cs *CaptureSession) Close() error {
 	cs.mu.Lock()
-	if cs.closed {
+	if complete := cs.closeComplete; complete != nil {
 		cs.mu.Unlock()
-		return nil
+		<-complete
+		return cs.closeErr
 	}
+	cs.closeComplete = make(chan struct{})
+	complete := cs.closeComplete
+	cs.closeErr = errors.New("capture: teardown did not complete")
+	defer close(complete)
+	var err error
 	cs.closed = true
 	cancel := cs.cancel
 	started := cs.started
+	startDone := cs.startDone
 	if !started {
 		cs.closeDone()
 	}
-	readerCancel := cs.readerCancel
-	proc := cs.proc
 	cs.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
 	}
+	if startDone != nil {
+		<-startDone
+	}
+	cs.mu.Lock()
+	readerCancel := cs.readerCancel
+	proc := cs.proc
+	err = cs.startFailure
+	cs.mu.Unlock()
 	if readerCancel != nil {
 		readerCancel()
 	}
 	if proc != nil {
-		err := proc.Close()
-		if !cs.cfg.SkipDrain {
-			// Wait for reader loop to finish so all output is captured.
-			// proc.Close() closes the PTY fd, which causes the BufferedReader's
-			// ReadLoop to exit, which closes the output channel, which causes
-			// readerLoop to exit. The timeout is a safety net for edge cases
-			// where fd closure doesn't unblock immediately.
+		err = errors.Join(err, proc.Close())
+	}
+	if started && !cs.cfg.SkipDrain {
+		// Reader completion is independent of the process-close result.
+		// A timeout is a failed shutdown, not evidence that the reader
+		// stopped using the session's resources.
+		timer := time.NewTimer(cs.cfg.DrainTimeout)
+		defer timer.Stop()
+		select {
+		case <-cs.done:
+		case <-timer.C:
 			select {
 			case <-cs.done:
-			case <-time.After(cs.cfg.DrainTimeout):
+			default:
+				err = errors.Join(err, fmt.Errorf("capture: output drain timed out after %s", cs.cfg.DrainTimeout))
 			}
 		}
-		return err
 	}
-	return nil
+	cs.closeErr = err
+	return err
 }
 
 // ExitCode returns the exit code of the child process. Only valid after
@@ -877,11 +959,15 @@ drainLoop:
 			break drainLoop
 		}
 	}
-	cs.passthroughWriteMu.Lock()
-	for _, b := range pending {
-		_ = writeOrLog(cfg.Stdout, b, "capture-passthrough-flush")
+	// A nil output intentionally discards the stream, as in outputLoop;
+	// buffered chunks from a fast-exiting child must not dereference it.
+	if cfg.Stdout != nil {
+		cs.passthroughWriteMu.Lock()
+		for _, b := range pending {
+			_ = writeOrLog(cfg.Stdout, b, "capture-passthrough-flush")
+		}
+		cs.passthroughWriteMu.Unlock()
 	}
-	cs.passthroughWriteMu.Unlock()
 	defer cs.deactivatePassthrough()
 
 	// The output dispatcher owns all subsequent forwarding.

@@ -31,12 +31,17 @@ func TestModuleIsolation(t *testing.T) {
 		t.Fatal("could not determine module root from go env GOMOD")
 	}
 
-	// Determine the module path from go list -m.
-	modPath, err := exec.Command("go", "list", "-m").CombinedOutput()
+	// Resolve this package's module. Bare `go list -m` returns every root
+	// module in workspace mode, which would turn the import prefix below into
+	// a multiline string and silently disable the isolation check.
+	modPath, err := exec.Command("go", "list", "-f", "{{.Module.Path}}", ".").CombinedOutput()
 	if err != nil {
-		t.Fatalf("go list -m failed: %v\n%s", err, modPath)
+		t.Fatalf("go list current package module failed: %v\n%s", err, modPath)
 	}
 	moduleName := strings.TrimSpace(string(modPath))
+	if moduleName == "" || strings.ContainsAny(moduleName, "\r\n") {
+		t.Fatalf("expected one current package module path, got %q", moduleName)
+	}
 
 	// List all transitive dependencies of the termmux package tree.
 	cmd := exec.Command("go", "list", "-deps", "./internal/termmux/...")
@@ -55,7 +60,7 @@ func TestModuleIsolation(t *testing.T) {
 		if dep == "" {
 			continue
 		}
-		if strings.HasPrefix(dep, internalPrefix) && !strings.HasPrefix(dep, allowedPrefix) {
+		if strings.HasPrefix(dep, internalPrefix) && dep != allowedPrefix && !strings.HasPrefix(dep, allowedPrefix+"/") {
 			violations = append(violations, dep)
 		}
 	}

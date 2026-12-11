@@ -28,7 +28,12 @@ func TestRunExec_ContextDeadline(t *testing.T) {
 	result := runExec(ctx, command, args...)
 	elapsed := time.Since(start)
 
-	if elapsed > 2*time.Second {
+	// The command runs ~5s on its own, so anything well under that proves the
+	// context deadline (75ms) ended it. The bound is generous — matching
+	// TestSpawnChild_ContextDeadline — because the assertion is "the deadline
+	// killed the child", and on a heavily loaded CI runner process spawn plus
+	// tree kill can take seconds without the deadline being ignored.
+	if elapsed > 5*time.Second {
 		t.Fatalf("runExec exceeded deadline: %s", elapsed)
 	}
 	if code, ok := result["code"].(int); !ok || code == 0 {

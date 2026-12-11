@@ -3,6 +3,7 @@
 package mouseharness
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -175,6 +176,95 @@ func TestParseTerminalBuffer_SpecialChars(t *testing.T) {
 			tt.check(screen)
 		})
 	}
+}
+
+func TestParseTerminalBuffer_ScrollRegion(t *testing.T) {
+	// Rows 0-1 are "outside" the region (a header), rows 2-5 form the
+	// DECSTBM scroll region (1-indexed 3..6). Each line feed at the region's
+	// bottom scrolls only rows 2-5; the header must stay put and the text
+	// must not drift a row per scroll.
+	t.Run("line feed at bottom scrolls only the region", func(t *testing.T) {
+		buffer := "HEADER1\r\nHEADER2\r\n" +
+			"\x1b[3;6r" + // scroll region: rows 2..5 (0-indexed)
+			"\x1b[6;1H" + // cursor to region bottom
+			"\x1b[2KBOTTOM\r\n" + // write, then feed at the bottom
+			"\x1b[3;1HNEXT"
+		screen := parseTerminalBuffer(buffer)
+
+		assert.Equal(t, "HEADER1", screen[0])
+		assert.Equal(t, "HEADER2", screen[1])
+		// The feed scrolled the region up: "BOTTOM" moved from row 5 to 4.
+		assert.Contains(t, screen[4], "BOTTOM")
+		// The row beyond the region (row 6) is untouched by the scroll.
+		assert.NotContains(t, screen[6], "BOTTOM")
+	})
+
+	t.Run("no region keeps growing the screen", func(t *testing.T) {
+		var buffer string
+		for range 40 {
+			buffer += "x\r\n"
+		}
+		screen := parseTerminalBuffer(buffer)
+		// Without DECSTBM the parser models content taller than the terminal
+		// as additional rows rather than scrolling.
+		assert.Contains(t, screen[39], "x")
+	})
+
+	t.Run("reset region scrolls the full screen", func(t *testing.T) {
+		buffer := "\x1b[3;6r\x1b[r" + // set then reset the region
+			"\x1b[30;1HBOTTOM\r\n\x1b[1;1HNEXT"
+		screen := parseTerminalBuffer(buffer)
+		// With the region reset, a feed at the last row (29) scrolls the whole
+		// screen, so the text written there moves up to row 28.
+		assert.Contains(t, screen[28], "BOTTOM")
+	})
+}
+
+func TestParseTerminalBuffer_ScrollRegionWideRows(t *testing.T) {
+	// Rows grow independently past initialCols (100): a row written with
+	// 110 columns must move up whole on scroll. Copying bytes between
+	// variable-length rows truncates a longer source to the destination
+	// width and leaves a stale tail on a longer destination.
+	longA := strings.Repeat("A", 110)
+	longB := strings.Repeat("B", 110)
+
+	t.Run("long source row is not truncated", func(t *testing.T) {
+		buffer := "\x1b[3;6r" + // scroll region: rows 2..5 (0-indexed)
+			"\x1b[5;1HSHORT" +
+			"\x1b[6;1H" + longA + "\r\n" +
+			"\x1b[3;1H"
+		screen := parseTerminalBuffer(buffer)
+
+		assert.Equal(t, longA, screen[4])
+		assert.Equal(t, "", screen[5])
+	})
+
+	t.Run("long destination row keeps no stale tail", func(t *testing.T) {
+		buffer := "\x1b[3;6r" + // scroll region: rows 2..5 (0-indexed)
+			"\x1b[5;1H" + longB +
+			"\x1b[6;1HSHORT\r\n" +
+			"\x1b[3;1H"
+		screen := parseTerminalBuffer(buffer)
+
+		assert.Equal(t, "SHORT", screen[4])
+		assert.Equal(t, "", screen[5])
+	})
+}
+
+func TestParseTerminalBuffer_AltScreenResetsScrollRegion(t *testing.T) {
+	// Entering the alternate screen starts from a fresh screen: a scroll
+	// region set on the main screen must not constrain line feeds there.
+	var buffer strings.Builder
+	buffer.WriteString("\x1b[3;6r\x1b[?1049h")
+	for range 40 {
+		buffer.WriteString("x\r\n")
+	}
+	screen := parseTerminalBuffer(buffer.String())
+
+	if len(screen) < 40 {
+		t.Fatalf("screen has %d rows, want at least 40 (alt screen should grow, not scroll a leaked region)", len(screen))
+	}
+	assert.Contains(t, screen[39], "x")
 }
 
 func TestStripANSI(t *testing.T) {

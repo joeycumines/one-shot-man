@@ -23,8 +23,8 @@ func RunCommand(cmd *osexec.Cmd) error {
 	}
 	if err := tree.attach(cmd); err != nil {
 		killErr := cmd.Process.Kill()
-		waitErr := cmd.Wait()
 		closeErr := tree.close(cmd)
+		waitErr := cmd.Wait()
 		return errors.Join(err, killErr, waitErr, closeErr)
 	}
 	waitErr, closeErr := waitAndCloseProcessTree(cmd, tree)

@@ -139,10 +139,12 @@ func TestProcess_Wait_ExitModes(t *testing.T) {
 		t.Parallel()
 		cmd := exec.Command("true")
 		cmd.Process = &os.Process{Pid: 999999}
-		h := &unixProcessHandle{cmd: cmd}
-		err := h.waitWithSlaveRelease(func() {})
+		h := &unixProcessHandle{process: cmd.Process, pid: cmd.Process.Pid}
+		err, _ := h.wait(func() {}, func(*os.Process) (bool, error) { return false, unix.ECHILD }, func(int, syscall.Signal) error {
+			return nil
+		})
 		if err == nil {
-			t.Fatal("expected error from waitWithSlaveRelease with invalid pid")
+			t.Fatal("expected error from wait with invalid pid")
 		}
 		if _, ok := errors.AsType[*unixExitError](err); ok {
 			t.Fatalf("expected non-unixExitError for invalid pid, got unixExitError %v", err)

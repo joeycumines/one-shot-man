@@ -22,9 +22,30 @@ jobs:
       # Prevent Go from silently upgrading past the go.mod toolchain installed
       # below (which breaks pinned staticcheck export-data compatibility).
       GOTOOLCHAIN: local
-      # Exercise native process and pipe concurrency on every supported OS.
-      GO_TEST_FLAGS: -race -count=1 -timeout=40m
+      # The race detector runs on macOS only. It was attempted everywhere
+      # (run 48665268258, b7004dd) with lint serialized before tests in the
+      # Makefile and one test binary at a time on Windows/Linux, and all
+      # three legs still failed on runner limits, not test failures:
+      # Windows — ThreadSanitizer error 1455 inside internal/command even
+      # as the only binary; Linux — runner shutdown (exit 143) ~25 min in
+      # while internal/command under -race was still running; macOS —
+      # internal/command exceeded the 40m per-binary cap while actively
+      # progressing (goroutine dump shows tests started seconds before
+      # the cap), so the cap is 90m. The Makefile still serializes lint
+      # before tests, which bounds peak memory everywhere.
+      GO_TEST_FLAGS: -race -count=1 -timeout=90m
     steps:
+    - name: Set test flags per OS
+      shell: bash
+      run: |
+        case "${{ runner.os }}" in
+          Windows|Linux)
+            # No -race on these runners (see env comment above); serialize
+            # test binaries to bound peak memory.
+            echo "GO_TEST_P=1" >> "$GITHUB_ENV"
+            echo "GO_TEST_FLAGS=-count=1 -timeout=90m" >> "$GITHUB_ENV"
+            ;;
+        esac
     - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
     # Derive the toolchain from go.mod rather than tracking `stable`. CI also
     # runs staticcheck, which go.mod pins in its tool directives, and a `stable`

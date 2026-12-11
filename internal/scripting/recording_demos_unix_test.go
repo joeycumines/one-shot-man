@@ -185,7 +185,7 @@ func TestRecording_SuperDocument_Visual(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "super-document"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "super-document"),
 		vhs.WithRecorderTimeout(30*time.Second),
 		vhs.WithRecorderEnv(
 			"OSM_SESSION="+sessionID,
@@ -380,7 +380,7 @@ func TestRecording_SuperDocument_Shell(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "super-document", "--shell"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "super-document", "--shell"),
 		vhs.WithRecorderTimeout(30*time.Second),
 		vhs.WithRecorderEnv(
 			"OSM_SESSION="+sessionID,
@@ -546,7 +546,7 @@ func TestRecording_SuperDocument_Interop(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "super-document"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "super-document"),
 		vhs.WithRecorderTimeout(30*time.Second),
 		vhs.WithRecorderEnv(
 			"OSM_SESSION="+sessionID,
@@ -740,7 +740,7 @@ func TestRecording_CodeReview(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "code-review"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "code-review"),
 		vhs.WithRecorderTimeout(30*time.Second),
 		vhs.WithRecorderDir(outputDir),
 		vhs.WithRecorderEnv(
@@ -918,7 +918,7 @@ func TestRecording_PromptFlow(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "prompt-flow"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "prompt-flow"),
 		vhs.WithRecorderTimeout(30*time.Second),
 		vhs.WithRecorderEnv(
 			"OSM_SESSION="+sessionID,
@@ -1104,7 +1104,7 @@ func TestRecording_Goal(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "goal", "test-generator"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "goal", "test-generator"),
 		vhs.WithRecorderTimeout(30*time.Second),
 		vhs.WithRecorderEnv(
 			"OSM_SESSION="+sessionID,
@@ -1246,7 +1246,7 @@ func TestRecording_Quickstart(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "help"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "help"),
 		vhs.WithRecorderTimeout(10*time.Second),
 		vhs.WithRecorderEnv(
 			"OSM_SESSION="+sessionID,
@@ -1354,7 +1354,7 @@ func TestRecording_SuperDocument_Visual_Light(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "super-document"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "super-document"),
 		vhs.WithRecorderTimeout(30*time.Second),
 		vhs.WithRecorderEnv(
 			"OSM_SESSION="+sessionID,
@@ -1505,7 +1505,7 @@ func TestRecording_Script_BT_Shooter(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "script", "scripts/example-04-bt-shooter.js"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "script", "scripts/example-04-bt-shooter.js"),
 		vhs.WithRecorderTimeout(90*time.Second),
 		vhs.WithRecorderDir(testutil.RepoRootWD()),
 		vhs.WithRecorderEnv(
@@ -1705,7 +1705,7 @@ func TestRecording_Script_PickAndPlace(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "script", "scripts/example-05-pick-and-place.js"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "script", "scripts/example-05-pick-and-place.js"),
 		vhs.WithRecorderTimeout(90*time.Second),
 		vhs.WithRecorderDir(testutil.RepoRootWD()),
 		vhs.WithRecorderEnv(
@@ -1844,7 +1844,7 @@ func TestRecording_Example13_SplitPane(t *testing.T) {
 
 	recorder, err := vhs.NewInputCaptureRecorder(ctx, tapePath, buildRecorderOpts(
 		vhs.WithRecorderShell("bash"),
-		vhs.WithRecorderCommand("osm", "script", "scripts/example-13-split-pane.js"),
+		vhs.WithRecorderCommand(buildTestBinary(t), "script", "scripts/example-13-split-pane.js"),
 		vhs.WithRecorderTimeout(30*time.Second),
 		vhs.WithRecorderDir(testutil.RepoRootWD()),
 		vhs.WithRecorderEnv(

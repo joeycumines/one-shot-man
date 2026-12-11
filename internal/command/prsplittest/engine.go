@@ -93,7 +93,14 @@ func (e *Engine) LoadChunks(t testing.TB, names ...string) {
 		if !ok {
 			t.Fatalf("prsplittest: unknown chunk name %q", name)
 		}
+		prg, err := compiledChunk(name)
+		if err != nil {
+			t.Fatalf("prsplittest: failed to compile chunk %s: %v", name, err)
+		}
+		// Content is retained for GetScripts() consumers, but Compiled makes
+		// ExecuteScript run the shared program instead of re-parsing Content.
 		script := e.engine.LoadScriptString("pr-split/"+name, src)
+		script.Compiled = prg
 		if err := e.engine.ExecuteScript(script); err != nil {
 			t.Fatalf("prsplittest: failed to load chunk %s: %v", name, err)
 		}

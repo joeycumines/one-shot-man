@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	osexec "os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -18,35 +20,47 @@ import (
 // before its first user instruction runs. Closing the job on every exit path
 // makes the process-tree lifetime explicit and prevents descendants from
 // escaping containment during the attach/resume window.
+//
+// For cmd.exe it also supplies a raw command line. Go's default Windows
+// quoting targets CommandLineToArgvW, but cmd.exe parses its command line with
+// its own rules: escaping a compound command such as
+// `cd /d "dir" && "exe" args` through CommandLineToArgvW rules corrupts the
+// quoting, and cmd.exe fails with "The filename, directory name, or volume
+// label syntax is incorrect." Passing the full command line verbatim (program
+// name, then the caller's arguments joined by spaces, per cmd.exe's own
+// convention) preserves the intended quoting.
+//
+// SysProcAttr.CmdLine replaces the whole line CreateProcess hands the child, so
+// it must still begin with the program-name token. Only that token is escaped
+// (it may be a path with spaces); everything after it is parsed by cmd.exe
+// itself, so it is joined unmodified.
 func setProcAttr(cmd *osexec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+	attr := &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+	if isCmdExe(cmd.Path) && len(cmd.Args) > 1 {
+		attr.CmdLine = syscall.EscapeArg(cmd.Args[0]) + " " + strings.Join(cmd.Args[1:], " ")
+	}
+	cmd.SysProcAttr = attr
 }
 
-// waitProcessBeforeReap waits for the direct child without reaping it. The
-// command handle held by os/exec keeps the process object alive while this
-// second handle waits, so the Job Object can be closed before Cmd.Wait reaps
-// the child. The output pumps or collector drain the explicitly supplied file
-// pipes independently; Cmd.Wait does not drain those pipes.
-func waitProcessBeforeReap(cmd *osexec.Cmd) (bool, error) {
-	if cmd == nil || cmd.Process == nil {
-		return false, nil
-	}
-	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(cmd.Process.Pid))
-	if err != nil {
-		return false, fmt.Errorf("open child process for pre-reap wait: %w", err)
-	}
-	state, waitErr := windows.WaitForSingleObject(handle, windows.INFINITE)
-	closeErr := windows.CloseHandle(handle)
-	if waitErr != nil {
-		return false, errors.Join(fmt.Errorf("wait for child process exit: %w", waitErr), closeErr)
-	}
-	if state != windows.WAIT_OBJECT_0 {
-		return false, errors.Join(fmt.Errorf("wait for child process exit: unexpected event %d", state), closeErr)
-	}
+// isCmdExe reports whether path names cmd.exe (case-insensitively, with or
+// without its extension), matching how Windows resolves the program name.
+func isCmdExe(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	return base == "cmd" || base == "cmd.exe"
+}
+
+func closeProcessTreeAfterReap(cmd *osexec.Cmd, tree processTree, closeErr error) error {
 	if closeErr != nil {
-		return false, fmt.Errorf("close child process wait handle: %w", closeErr)
+		return closeErr
 	}
-	return true, nil
+	// The Job Object remains owned independently of the direct child's PID.
+	return tree.close(cmd)
+}
+
+func waitUnobservedProcessTree(cmd *osexec.Cmd, tree processTree, observeErr error) (waitErr, closeErr error) {
+	waitErr = cmd.Wait()
+	closeErr = errors.Join(observeErr, tree.close(cmd))
+	return
 }
 
 type windowsProcessTree struct {
@@ -266,14 +280,8 @@ func signalFromName(name string) os.Signal {
 	}
 }
 
-// signalProcess is a Windows approximation: the platform tree owner provides
+// signal is a Windows approximation: the platform tree owner provides
 // terminate-style delivery for the entire process tree.
-func signalProcess(cmd *osexec.Cmd, tree processTree, _ os.Signal) error {
-	if cmd.Process == nil {
-		return nil
-	}
-	if tree != nil {
-		return tree.kill(cmd)
-	}
-	return cmd.Process.Kill()
+func (t *windowsProcessTree) signal(cmd *osexec.Cmd, _ os.Signal) error {
+	return t.kill(cmd)
 }

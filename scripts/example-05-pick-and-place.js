@@ -1827,11 +1827,15 @@ try {
                 iet: state.debugInteractEntry ? state.debugInteractEntry.hasTarget : -1,
                 iep: state.debugInteractEntry ? state.debugInteractEntry.pathLen : -1
             });
-            // Write full debug JSON directly to PTY via console.log every frame in test mode.
-            // Bubble Tea v2 UV renderer writes cell-level incremental ANSI diffs that corrupt
-            // the inline debug JSON in the PTY stream. console.log bypasses the renderer
-            // entirely, ensuring the test harness always gets clean, parseable state.
-            console.log(debugJSON);
+            // Write the marker-wrapped debug JSON directly to the PTY via
+            // console.log every frame in test mode. This bypasses the renderer
+            // entirely, so the markers and JSON survive regardless of renderer
+            // clipping or throttling: the harness's startup wait and raw-buffer
+            // scans must never depend on the view layout fitting the terminal.
+            // (The view also appends the same markers below; that copy is
+            // clipped when the play area fills the terminal height, so it can
+            // only be a bonus, never the primary source.)
+            console.log('__place_debug_start__\n' + debugJSON + '\n__place_debug_end__');
             // Also log to file every 10 ticks for the log-based fallback parser.
             if (state.tickCount % 10 === 0) {
                 log.debug("[VIEW]" + debugJSON);

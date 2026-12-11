@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	apiextensionsapiv1 "k8s.io/apiextensions-api/pkg/apis/apiextensions/v1"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
@@ -117,7 +118,7 @@ func shippedSpecSchema(t *testing.T) *apiextensions.JSONSchemaProps {
 			Versions []struct {
 				Schema struct {
 					OpenAPIV3Schema struct {
-						Properties map[string]apiextensionsv1.JSONSchemaProps `json:"properties"`
+						Properties map[string]apiextensionsapiv1.JSONSchemaProps `json:"properties"`
 					} `json:"openAPIV3Schema"`
 				} `json:"schema"`
 			} `json:"versions"`

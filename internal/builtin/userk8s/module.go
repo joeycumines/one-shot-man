@@ -429,20 +429,21 @@ type LoadedAccess struct {
 
 // LoadedShaper is the JS-facing shape of ShaperTransportConfig.
 type LoadedShaper struct {
-	AuthMode        string `json:"authMode,omitempty"`
-	Concurrency     *int32 `json:"concurrency,omitempty"`
-	LimitAll        *bool  `json:"limitAll,omitempty"`
-	QueueTimeout    string `json:"queueTimeout,omitempty"`
-	Retry           *int32 `json:"retry,omitempty"`
-	RetryMinDelay   string `json:"retryMinDelay,omitempty"`
-	RetrySkip429    *bool  `json:"retrySkip429,omitempty"`
-	ReleaseCooldown string `json:"releaseCooldown,omitempty"`
-	CancelCooldown  string `json:"cancelCooldown,omitempty"`
-	CircuitBreaker  *bool  `json:"circuitBreaker,omitempty"`
-	CBThreshold     *int32 `json:"cbThreshold,omitempty"`
-	CBWindow        string `json:"cbWindow,omitempty"`
-	CBPenalty       string `json:"cbPenalty,omitempty"`
-	CBMaxPenalty    string `json:"cbMaxPenalty,omitempty"`
+	AuthMode            string `json:"authMode,omitempty"`
+	Concurrency         *int32 `json:"concurrency,omitempty"`
+	LimitAll            *bool  `json:"limitAll,omitempty"`
+	QueueTimeout        string `json:"queueTimeout,omitempty"`
+	Retry               *int32 `json:"retry,omitempty"`
+	RetryMinDelay       string `json:"retryMinDelay,omitempty"`
+	RetrySkip429        *bool  `json:"retrySkip429,omitempty"`
+	ReleaseCooldown     string `json:"releaseCooldown,omitempty"`
+	CancelCooldown      string `json:"cancelCooldown,omitempty"`
+	CircuitBreaker      *bool  `json:"circuitBreaker,omitempty"`
+	CBThreshold         *int32 `json:"cbThreshold,omitempty"`
+	CBWindow            string `json:"cbWindow,omitempty"`
+	CBPenalty           string `json:"cbPenalty,omitempty"`
+	CBMaxPenalty        string `json:"cbMaxPenalty,omitempty"`
+	NativeTruncateEnums *bool  `json:"nativeTruncateEnums,omitempty"`
 }
 
 // LoadedModel is the JS-facing shape of a provider-independent Model.
@@ -864,19 +865,20 @@ func loadShaper(shaper *v1alpha1.ShaperTransportConfig) *LoadedShaper {
 		return nil
 	}
 	return &LoadedShaper{
-		AuthMode:        shaper.AuthMode,
-		Concurrency:     shaper.Concurrency,
-		LimitAll:        shaper.LimitAll,
-		QueueTimeout:    shaper.QueueTimeout,
-		Retry:           shaper.Retry,
-		RetryMinDelay:   shaper.RetryMinDelay,
-		RetrySkip429:    shaper.RetrySkip429,
-		ReleaseCooldown: shaper.ReleaseCooldown,
-		CancelCooldown:  shaper.CancelCooldown,
-		CircuitBreaker:  shaper.CircuitBreaker,
-		CBThreshold:     shaper.CBThreshold,
-		CBWindow:        shaper.CBWindow,
-		CBPenalty:       shaper.CBPenalty,
-		CBMaxPenalty:    shaper.CBMaxPenalty,
+		AuthMode:            shaper.AuthMode,
+		Concurrency:         shaper.Concurrency,
+		LimitAll:            shaper.LimitAll,
+		QueueTimeout:        shaper.QueueTimeout,
+		Retry:               shaper.Retry,
+		RetryMinDelay:       shaper.RetryMinDelay,
+		RetrySkip429:        shaper.RetrySkip429,
+		ReleaseCooldown:     shaper.ReleaseCooldown,
+		CancelCooldown:      shaper.CancelCooldown,
+		CircuitBreaker:      shaper.CircuitBreaker,
+		CBThreshold:         shaper.CBThreshold,
+		CBWindow:            shaper.CBWindow,
+		CBPenalty:           shaper.CBPenalty,
+		CBMaxPenalty:        shaper.CBMaxPenalty,
+		NativeTruncateEnums: shaper.NativeTruncateEnums,
 	}
 }

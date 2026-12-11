@@ -224,6 +224,11 @@ type ShaperTransportConfig struct {
 	// CBMaxPenalty is the max phantom concurrency hold time (-cb-max-penalty).
 	// +optional
 	CBMaxPenalty string `json:"cb_max_penalty,omitempty"`
+
+	// NativeTruncateEnums opts this route's native serving into
+	// oversized tool-schema enum truncation (-native-truncate-enums).
+	// +optional
+	NativeTruncateEnums *bool `json:"native_truncate_enums,omitempty"`
 }
 
 // ModelRouteList is the list form of ModelRoute.

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.10.0] - 2026-12-11
+
+### Added
+- `userk8s` `ModelRoute` shaper transport gains optional `native_truncate_enums` (`NativeTruncateEnums`): when set, the route's native serving opts into oversized tool-schema enum truncation (`-native-truncate-enums`). The field is threaded through the CRD schema and generated deepcopy and projected to JavaScript as `nativeTruncateEnums`, as an optional boolean so explicit `false` stays distinct from unset for gateway consumers.
+
 ## [v0.9.1] - 2026-12-11
 
 ### Changed
@@ -225,7 +230,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Config file loading rejects symlinks to prevent path traversal attacks
 
-[Unreleased]: https://github.com/joeycumines/one-shot-man/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/joeycumines/one-shot-man/compare/v0.10.0...HEAD
+[v0.10.0]: https://github.com/joeycumines/one-shot-man/compare/v0.9.1...v0.10.0
 [v0.9.1]: https://github.com/joeycumines/one-shot-man/compare/v0.9.0...v0.9.1
 [v0.9.0]: https://github.com/joeycumines/one-shot-man/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/joeycumines/one-shot-man/compare/v0.7.1...v0.8.0

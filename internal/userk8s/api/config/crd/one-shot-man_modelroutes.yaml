@@ -178,6 +178,11 @@ spec:
                         description: LimitAll enables limiting all requests, not just
                           matching routes (-limit-all).
                         type: boolean
+                      native_truncate_enums:
+                        description: |-
+                          NativeTruncateEnums opts this route's native serving into
+                          oversized tool-schema enum truncation (-native-truncate-enums).
+                        type: boolean
                       queue_timeout:
                         description: QueueTimeout is the max time a request waits
                           in the queue (-queue-timeout).

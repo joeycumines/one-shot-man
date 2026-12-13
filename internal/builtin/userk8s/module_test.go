@@ -545,6 +545,112 @@ spec:
 // native_truncate_enums spec field reaches the JS-facing projection the
 // gateway consumes: true projects as true, explicit false as false, and
 // absent as absent (the gateway must distinguish explicit false from unset).
+// TestModuleLoadProjectsServingDialect proves the serving dialect
+// annotation reaches the JS-facing projection: an annotated serving
+// projects its dialect, an unannotated one projects empty (access governs).
+func TestModuleLoadProjectsServingDialect(t *testing.T) {
+	docFor := func(name string, dialectAnno string) string {
+		anno := ""
+		if dialectAnno != "" {
+			anno = "\n  annotations:\n    one-shot-man/dialect: " + dialectAnno
+		}
+		return `apiVersion: one-shot-man/v1alpha1
+kind: ModelProvider
+metadata:
+  name: vendor
+spec:
+  display_name: Vendor
+---
+apiVersion: one-shot-man/v1alpha1
+kind: Model
+metadata:
+  name: vendor-model
+spec:
+  provider: vendor
+  provider_model_id: vendor-model
+  canonical_id: vendor-model
+  display_name: Vendor Model
+  context_window: 1000
+  max_output_tokens: 100
+  input_modalities:
+  - text
+  output_modalities:
+  - text
+  tool_call: true
+---
+apiVersion: one-shot-man/v1alpha1
+kind: ModelServing
+metadata:
+  name: vendor-model-vendor` + anno + `
+spec:
+  model: vendor-model
+  provider: vendor
+  provider_model_id: vendor-model
+  priority: 10
+---
+apiVersion: one-shot-man/v1alpha1
+kind: ModelAccess
+metadata:
+  name: vendor-shaper
+  labels:
+    one-shot-man/provider: vendor
+spec:
+  provider: vendor
+  protocol: chat
+---
+apiVersion: one-shot-man/v1alpha1
+kind: ModelRoute
+metadata:
+  name: ` + name + `
+spec:
+  access: vendor-shaper
+  offers:
+  - serving: vendor-model-vendor
+  surfaces:
+  - chat
+  endpoints:
+    chat: http://127.0.0.1:11239/vendor/v1
+  naming: served
+  transport:
+    kind: shaper
+    upstream: https://api.vendor.example.com
+    shaper:
+      concurrency: 1
+`
+	}
+	cases := []struct {
+		name, anno, key string
+		want            any
+	}{
+		{"responsesRoute", "responses", "isResponses", true},
+		{"plainRoute", "", "isEmpty", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "catalog.yaml")
+			if err := os.WriteFile(path, []byte(docFor(tc.name, tc.anno)), 0o600); err != nil {
+				t.Fatalf("writing catalog: %v", err)
+			}
+			_, runAsync := newRuntime(t, Options{Source: SourceFiles, Artifacts: []string{path}})
+			value, err := runAsync(`
+				const loaded = await userk8s.load();
+				const serving = (loaded.servings || []).find(function (s) { return s.name === "vendor-model-vendor"; });
+				__collect({
+					isResponses: !!serving && serving.dialect === "responses",
+					isEmpty: !!serving && serving.dialect === undefined
+				})
+			`)
+			if err != nil {
+				t.Fatalf("load(): %v", err)
+			}
+			got := value.Export().(map[string]any)
+			if got[tc.key] != tc.want {
+				t.Errorf("%s: got %#v, want %#v (all: %#v)", tc.key, got[tc.key], tc.want, got)
+			}
+		})
+	}
+}
+
 func TestModuleLoadProjectsShaperNativeTruncateEnums(t *testing.T) {
 	docFor := func(name string, shaperExtra string) string {
 		return `apiVersion: one-shot-man/v1alpha1

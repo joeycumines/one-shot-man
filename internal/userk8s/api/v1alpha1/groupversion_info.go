@@ -23,6 +23,14 @@ const (
 	// under the API group, which is the Kubernetes convention for a key this
 	// API owns.
 	ShaperArgsAnnotation = Group + "/shaper-args"
+	// DialectAnnotation records, on a ModelServing, the wire dialect the
+	// provider speaks natively for that one model (chat, responses, or
+	// messages) when it differs from its access's protocol. Catalogs that
+	// publish per-model dialect overrides (models.dev's provider.npm) carry
+	// it so gateway derivation can route each offering natively instead of
+	// converting through the access dialect. Absent means the access
+	// dialect governs.
+	DialectAnnotation = Group + "/dialect"
 )
 
 // GroupVersion is the group and version identifier for the catalog API.

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `userk8s` servings can declare a per-model native dialect via the `one-shot-man/dialect` annotation (`DialectAnnotation`), projected to JavaScript as `dialect` on each loaded serving (empty when absent, so the access protocol governs). Generated catalogs whose source publishes per-model dialect overrides (models.dev `provider.npm`) now carry it, letting gateway derivation route each offering natively on its own dialect instead of converting through the access dialect.
+
 ## [v0.10.0] - 2026-12-11
 
 ### Added

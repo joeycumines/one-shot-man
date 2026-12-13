@@ -493,17 +493,21 @@ type LoadedOverrides struct {
 
 // LoadedServing is the JS-facing shape of one provider offering.
 type LoadedServing struct {
-	Name            string           `json:"name"`
-	Registry        string           `json:"registryName"`
-	Provider        string           `json:"provider"`
-	Model           string           `json:"model"`
-	ProviderModelID string           `json:"providerModelId"`
-	Priority        int32            `json:"priority"`
-	Default         bool             `json:"default,omitempty"`
-	Deprecated      bool             `json:"deprecated,omitempty"`
-	DisplayName     string           `json:"displayName"`
-	Effective       LoadedEffective  `json:"effective"`
-	Overrides       *LoadedOverrides `json:"overrides,omitempty"`
+	Name            string `json:"name"`
+	Registry        string `json:"registryName"`
+	Provider        string `json:"provider"`
+	Model           string `json:"model"`
+	ProviderModelID string `json:"providerModelId"`
+	Priority        int32  `json:"priority"`
+	Default         bool   `json:"default,omitempty"`
+	Deprecated      bool   `json:"deprecated,omitempty"`
+	DisplayName     string `json:"displayName"`
+	// Dialect is the serving's native wire dialect override (chat,
+	// responses, or messages) from the one-shot-man/dialect annotation;
+	// empty when the serving follows its access protocol.
+	Dialect   string           `json:"dialect,omitempty"`
+	Effective LoadedEffective  `json:"effective"`
+	Overrides *LoadedOverrides `json:"overrides,omitempty"`
 }
 
 // LoadedBinding is the JS-facing shape of a credential binding. It carries no
@@ -716,6 +720,7 @@ func loadCatalog(ctx context.Context, catalog userk8s.Catalog) (Loaded, error) {
 			Default:         serving.Spec.Default,
 			Deprecated:      serving.Spec.Deprecated || modelDeprecated,
 			DisplayName:     display,
+			Dialect:         serving.Annotations[v1alpha1.DialectAnnotation],
 			Effective: LoadedEffective{
 				ContextWindow:    effective.ContextWindow,
 				MaxOutputTokens:  effective.MaxOutputTokens,

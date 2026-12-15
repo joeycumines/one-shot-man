@@ -640,67 +640,111 @@ func BenchmarkViewRendering(b *testing.B) {
 }
 
 // ---------------------------------------------------------------------------
-//  Performance regression tests — manual threshold checks with wall-clock
-//  timing. These use explicit time.Since() measurements because Go's
-//  benchmark framework reports relative throughput but doesn't enforce
-//  absolute thresholds.
+//  Performance regression tests.
+//
+//  These measure CPU time rather than wall-clock time: rendering is pure CPU
+//  work, and on a shared CI runner wall-clock time is dominated by contention
+//  (other test binaries, parallel tests in this binary, the race detector)
+//  which can inflate a render by an order of magnitude. v0.11.0's macOS CI run
+//  is the evidence: internal/command took 40 minutes and the medians below
+//  crossed their thresholds (WizardView_PlanReview 300ms, the 50-split cases
+//  ~1.1s) while the same renders cost 26ms and 107ms locally. CPU time counts
+//  only time actually spent executing, so it is stable under that contention.
+//  Each case is sampled measureIterations times and the best sample is
+//  checked against the threshold; see measureBest.
 // ---------------------------------------------------------------------------
 
-// View rendering perf thresholds (microseconds).
+// View rendering perf thresholds (microseconds of CPU time).
 // Set with generous headroom for CI variance (similar to internal/benchmark_test.go).
 //
-// Profiling baseline (macOS Apple M-series):
+// Profiling baseline (macOS Apple M-series, -race, best of 11):
 //
-//	Config screen:      ~200-400μs  (threshold: 200ms)
-//	PlanReview (3):     ~300-600μs  (threshold: 200ms)
-//	PlanReview (50):    ~2-5ms      (threshold: 1s)
-//	Full WizardView:    ~500-1000μs (threshold: 200ms)
-//	SplitView:          ~700-1500μs (threshold: 1s)
-//	Agent pane (1000L): ~500-2000μs (threshold: 1s)
+//	Config screen:      ~3ms      (threshold: 200ms)
+//	PlanReview (3):     ~6ms      (threshold: 200ms)
+//	PlanReview (50):    ~65ms     (threshold: 1s)
+//	Full WizardView:    ~15-22ms  (threshold: 200ms)
+//	SplitView:          ~28ms     (threshold: 1s)
+//	Agent pane (1000L): ~3ms      (threshold: 1s)
 const (
-	// Standard view rendering — must be under 200ms.
-	// Raised from 50ms to accommodate CI runner load variability (2-4x
-	// slowdown under concurrent test load) and -race detector overhead.
+	// Standard view rendering - must be under 200ms of CPU time.
 	thresholdStandardViewUs = 200_000
 
-	// Large/complex views — must be under 1 second.
-	// Raised from 250ms→500ms→1s to accommodate CI runner load variability,
-	// -race detector overhead, and goja JS runtime GC pressure under
-	// concurrent test load (observed 700ms on macOS CI with -race).
+	// Large/complex views - must be under 1 second of CPU time.
 	thresholdLargeViewUs = 1_000_000
 
 	// Number of warm-up iterations before measuring.
 	warmUpIterations = 3
 
-	// Use an odd sample count so the median is not split between two values.
+	// Number of measured samples per case. The best sample is checked, so
+	// extra samples only raise the chance that at least one run is scheduled
+	// without interference.
 	measureIterations = 11
 )
 
-func medianMicros(samples []int64) int64 {
-	slices.Sort(samples)
-	return samples[len(samples)/2]
+// measureBest renders js measureIterations times (after warm-up) and returns
+// the best observed CPU and wall-clock times in microseconds.
+//
+// The best sample, not the median, is the statistic: contention can only add
+// time to a render, never remove it, so the fastest sample is the closest
+// estimate of the render's true cost. A genuine regression raises every
+// sample, including the best, while scheduler noise only raises some.
+func measureBest(t *testing.T, evalJS func(string) (any, error), js string) (cpuBestUs, wallBestUs int64) {
+	t.Helper()
+	for range warmUpIterations {
+		if _, err := evalJS(js); err != nil {
+			t.Fatalf("warm-up failed: %v", err)
+		}
+	}
+	cpuSamples := make([]int64, 0, measureIterations)
+	wallSamples := make([]int64, 0, measureIterations)
+	for range measureIterations {
+		cpuStart := processCPUTime(t)
+		start := time.Now()
+		raw, err := evalJS(js)
+		wall := time.Since(start)
+		cpu := processCPUTime(t) - cpuStart
+		if err != nil {
+			t.Fatalf("render failed: %v", err)
+		}
+		if raw == nil || raw == "" {
+			t.Fatal("render returned empty")
+		}
+		cpuSamples = append(cpuSamples, cpu.Microseconds())
+		wallSamples = append(wallSamples, wall.Microseconds())
+	}
+	return slices.Min(cpuSamples), slices.Min(wallSamples)
+}
+
+// checkViewPerf asserts that a render's best CPU time stays under threshold.
+// Wall-clock time is logged for diagnostics only; it is not asserted because
+// it cannot be told apart from runner contention (see the section comment).
+func checkViewPerf(t *testing.T, evalJS func(string) (any, error), name, js string, threshold int64) {
+	t.Helper()
+	cpuUs, wallUs := measureBest(t, evalJS, js)
+	t.Logf("%s: best CPU %dμs, best wall %dμs (CPU threshold: %dμs)", name, cpuUs, wallUs, threshold)
+	if cpuUs > threshold {
+		t.Errorf("%s too slow: %dμs CPU > %dμs threshold", name, cpuUs, threshold)
+	}
 }
 
 func TestViewPerformanceRegression(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping performance regression test in short mode")
 	}
-	t.Parallel()
+	// Not parallel: process CPU time is measured, so no other test may run in
+	// this process while samples are taken.
 	evalJS := prsplittest.NewTUIEngineWithHelpers(t)
 
-	// Setup plan caches.
+	// Setup plan caches. The large cache below overwrites the small one, which
+	// is fine because the small-view cases run first.
 	if _, err := evalJS(benchSetupPlanCache(3, 3)); err != nil {
 		t.Fatal(err)
 	}
 
-	// Save the small cache, set up large one for specific tests.
-	// (The large cache will overwrite; that's fine since we test small first.)
-
 	type perfCase struct {
 		name      string
-		setup     string // JS to run before each iteration
 		js        string // JS to measure
-		threshold int64  // microseconds
+		threshold int64  // microseconds of CPU time
 	}
 
 	cases := []perfCase{
@@ -753,112 +797,25 @@ func TestViewPerformanceRegression(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Warm up.
-			for range warmUpIterations {
-				if tc.setup != "" {
-					if _, err := evalJS(tc.setup); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if _, err := evalJS(tc.js); err != nil {
-					t.Fatalf("warm-up failed: %v", err)
-				}
-			}
-
-			// Measure.
-			samples := make([]int64, 0, measureIterations)
-			for range measureIterations {
-				if tc.setup != "" {
-					if _, err := evalJS(tc.setup); err != nil {
-						t.Fatal(err)
-					}
-				}
-				start := time.Now()
-				raw, err := evalJS(tc.js)
-				elapsed := time.Since(start)
-				if err != nil {
-					t.Fatalf("render failed: %v", err)
-				}
-				if raw == nil || raw == "" {
-					t.Fatal("render returned empty")
-				}
-				samples = append(samples, elapsed.Microseconds())
-			}
-			medianUs := medianMicros(samples)
-			t.Logf("%s: median %dμs (threshold: %dμs)", tc.name, medianUs, tc.threshold)
-			if medianUs > tc.threshold {
-				t.Errorf("%s too slow: %dμs > %dμs threshold", tc.name, medianUs, tc.threshold)
-			}
+			checkViewPerf(t, evalJS, tc.name, tc.js, tc.threshold)
 		})
 	}
 
-	// Large plan tests — need layout engine to work with 50 splits.
+	// Large plan tests - need the layout engine to work with 50 splits.
 	t.Run("PlanReview_50Splits", func(t *testing.T) {
-		// Switch to large plan cache.
 		if _, err := evalJS(benchSetupPlanCache(50, 8)); err != nil {
 			t.Fatal(err)
 		}
-
-		js := `globalThis.prSplit._viewPlanReviewScreen(initState('PLAN_REVIEW'))`
-
-		// Warm up.
-		for range warmUpIterations {
-			if _, err := evalJS(js); err != nil {
-				t.Fatalf("warm-up failed: %v", err)
-			}
-		}
-
-		// Measure.
-		samples := make([]int64, 0, measureIterations)
-		for range measureIterations {
-			start := time.Now()
-			raw, err := evalJS(js)
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("render failed: %v", err)
-			}
-			if raw == nil || raw == "" {
-				t.Fatal("render returned empty")
-			}
-			samples = append(samples, elapsed.Microseconds())
-		}
-		medianUs := medianMicros(samples)
-		t.Logf("PlanReview_50Splits: median %dμs (threshold: %dμs)", medianUs, thresholdLargeViewUs)
-		if medianUs > thresholdLargeViewUs {
-			t.Errorf("PlanReview_50Splits too slow: %dμs > %dμs threshold", medianUs, thresholdLargeViewUs)
-		}
+		checkViewPerf(t, evalJS, "PlanReview_50Splits",
+			`globalThis.prSplit._viewPlanReviewScreen(initState('PLAN_REVIEW'))`,
+			thresholdLargeViewUs)
 	})
 
 	t.Run("WizardView_50Splits", func(t *testing.T) {
 		// Reuse the 50-split cache from above (already set).
-		js := `globalThis.prSplit._wizardView(initState('PLAN_REVIEW'))`
-
-		// Warm up.
-		for range warmUpIterations {
-			if _, err := evalJS(js); err != nil {
-				t.Fatalf("warm-up failed: %v", err)
-			}
-		}
-
-		// Measure.
-		samples := make([]int64, 0, measureIterations)
-		for range measureIterations {
-			start := time.Now()
-			raw, err := evalJS(js)
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("render failed: %v", err)
-			}
-			if raw == nil || raw == "" {
-				t.Fatal("render returned empty")
-			}
-			samples = append(samples, elapsed.Microseconds())
-		}
-		medianUs := medianMicros(samples)
-		t.Logf("WizardView_50Splits: median %dμs (threshold: %dμs)", medianUs, thresholdLargeViewUs)
-		if medianUs > thresholdLargeViewUs {
-			t.Errorf("WizardView_50Splits too slow: %dμs > %dμs threshold", medianUs, thresholdLargeViewUs)
-		}
+		checkViewPerf(t, evalJS, "WizardView_50Splits",
+			`globalThis.prSplit._wizardView(initState('PLAN_REVIEW'))`,
+			thresholdLargeViewUs)
 	})
 
 	t.Run("AgentPane_LargeBuffer", func(t *testing.T) {
@@ -871,8 +828,7 @@ func TestViewPerformanceRegression(t *testing.T) {
 		`); err != nil {
 			t.Fatal(err)
 		}
-
-		js := `(function() {
+		checkViewPerf(t, evalJS, "AgentPane_LargeBuffer", `(function() {
 			var s = initState('PLAN_REVIEW');
 			s.agentScreen = _perfLargeAnsi;
 			s.agentScreenshot = '';
@@ -880,34 +836,7 @@ func TestViewPerformanceRegression(t *testing.T) {
 			s.splitViewFocus = 'agent';
 			s.agentViewOffset = 0;
 			return globalThis.prSplit._renderAgentPane(s, 120, 20);
-		})()`
-
-		// Warm up.
-		for range warmUpIterations {
-			if _, err := evalJS(js); err != nil {
-				t.Fatalf("warm-up failed: %v", err)
-			}
-		}
-
-		// Measure.
-		samples := make([]int64, 0, measureIterations)
-		for range measureIterations {
-			start := time.Now()
-			raw, err := evalJS(js)
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("render failed: %v", err)
-			}
-			if raw == nil || raw == "" {
-				t.Fatal("render returned empty")
-			}
-			samples = append(samples, elapsed.Microseconds())
-		}
-		medianUs := medianMicros(samples)
-		t.Logf("AgentPane_LargeBuffer: median %dμs (threshold: %dμs)", medianUs, thresholdLargeViewUs)
-		if medianUs > thresholdLargeViewUs {
-			t.Errorf("AgentPane_LargeBuffer too slow: %dμs > %dμs threshold", medianUs, thresholdLargeViewUs)
-		}
+		})()`, thresholdLargeViewUs)
 	})
 
 	t.Run("SplitView_Full", func(t *testing.T) {
@@ -923,8 +852,7 @@ func TestViewPerformanceRegression(t *testing.T) {
 		`); err != nil {
 			t.Fatal(err)
 		}
-
-		js := `(function() {
+		checkViewPerf(t, evalJS, "SplitView_Full", `(function() {
 			var s = initState('PLAN_REVIEW');
 			s.splitViewEnabled = true;
 			s.splitViewFocus = 'wizard';
@@ -935,33 +863,6 @@ func TestViewPerformanceRegression(t *testing.T) {
 			s.width = 120;
 			s.height = 40;
 			return globalThis.prSplit._wizardView(s);
-		})()`
-
-		// Warm up.
-		for range warmUpIterations {
-			if _, err := evalJS(js); err != nil {
-				t.Fatalf("warm-up failed: %v", err)
-			}
-		}
-
-		// Measure.
-		samples := make([]int64, 0, measureIterations)
-		for range measureIterations {
-			start := time.Now()
-			raw, err := evalJS(js)
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("render failed: %v", err)
-			}
-			if raw == nil || raw == "" {
-				t.Fatal("render returned empty")
-			}
-			samples = append(samples, elapsed.Microseconds())
-		}
-		medianUs := medianMicros(samples)
-		t.Logf("SplitView_Full: median %dμs (threshold: %dμs)", medianUs, thresholdLargeViewUs)
-		if medianUs > thresholdLargeViewUs {
-			t.Errorf("SplitView_Full too slow: %dμs > %dμs threshold", medianUs, thresholdLargeViewUs)
-		}
+		})()`, thresholdLargeViewUs)
 	})
 }

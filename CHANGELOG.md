@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `internal/command` `TestViewPerformanceRegression` measures CPU time (best of 11 samples) instead of wall-clock time, and no longer runs in parallel, so shared CI runner contention can no longer push a render over its threshold. The macOS CI run for v0.11.0 showed a ~10x wall-clock slowdown (medians of 300ms for `WizardView_PlanReview` and ~1.1s for the 50-split cases against 26ms and 107ms locally) while the renders' CPU cost was unchanged.
+
 ## [v0.12.0] - 2026-12-15
 
 ### Added

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.11.0] - 2026-12-15
+
 ### Added
 - `userk8s` servings can declare a per-model native dialect via the `one-shot-man/dialect` annotation (`DialectAnnotation`), projected to JavaScript as `dialect` on each loaded serving (empty when absent, so the access protocol governs). Generated catalogs whose source publishes per-model dialect overrides (models.dev `provider.npm`) now carry it, letting gateway derivation route each offering natively on its own dialect instead of converting through the access dialect.
 
@@ -233,7 +235,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Config file loading rejects symlinks to prevent path traversal attacks
 
-[Unreleased]: https://github.com/joeycumines/one-shot-man/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/joeycumines/one-shot-man/compare/v0.11.0...HEAD
+[v0.11.0]: https://github.com/joeycumines/one-shot-man/compare/v0.10.0...v0.11.0
 [v0.10.0]: https://github.com/joeycumines/one-shot-man/compare/v0.9.1...v0.10.0
 [v0.9.1]: https://github.com/joeycumines/one-shot-man/compare/v0.9.0...v0.9.1
 [v0.9.0]: https://github.com/joeycumines/one-shot-man/compare/v0.8.0...v0.9.0

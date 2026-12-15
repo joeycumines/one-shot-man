@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.12.0] - 2026-12-15
+
 ### Added
 - `osm update` installs the latest GitHub release over the running binary. It verifies the platform archive against the release's `.sha256` asset and stages the new binary beside the installed one, following symlinks to the real file. The staged binary must pass `version` before it is swapped in: by an atomic rename on Unix, or on Windows by moving the running `osm.exe` aside to `osm.exe.old`. `GH_TOKEN`/`GITHUB_TOKEN` optionally authenticate the release lookup. Implemented in `internal/selfupdate`.
 - Release builds now include `windows/arm64`.
@@ -245,7 +247,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Config file loading rejects symlinks to prevent path traversal attacks
 
-[Unreleased]: https://github.com/joeycumines/one-shot-man/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/joeycumines/one-shot-man/compare/v0.12.0...HEAD
+[v0.12.0]: https://github.com/joeycumines/one-shot-man/compare/v0.11.0...v0.12.0
 [v0.11.0]: https://github.com/joeycumines/one-shot-man/compare/v0.10.0...v0.11.0
 [v0.10.0]: https://github.com/joeycumines/one-shot-man/compare/v0.9.1...v0.10.0
 [v0.9.1]: https://github.com/joeycumines/one-shot-man/compare/v0.9.0...v0.9.1

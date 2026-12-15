@@ -18,6 +18,25 @@ Prints the build/version string.
 
 - Usage: `osm version`
 
+### `osm update`
+
+Replaces the running `osm` binary with the latest published [GitHub release](https://github.com/joeycumines/one-shot-man/releases) for the same OS and architecture. It runs only when invoked; `osm` never checks for updates on its own.
+
+- Usage: `osm update`
+- Steps:
+  1. Query the latest release (drafts and prereleases are excluded).
+  2. Download `osm-<tag>-<goos>-<goarch>.tar.gz` (`.zip` on Windows) and check it against the release's `.sha256` asset.
+  3. Extract `osm` (`osm.exe`), stage it next to the installed binary, and run `version` on the staged copy.
+  4. Swap the staged copy into place.
+
+  If any step fails, the installed binary is left unchanged.
+- The binary replaced is the real file, with symlinks resolved. Staging in the same directory keeps the swap a same-filesystem rename, including on network mounts.
+- On Unix the new binary is renamed over the old one, which is safe while `osm` is running. On Windows the running `osm.exe` is first moved aside to `osm.exe.old`; the next `osm update` deletes that file, and fails if an `osm` started before the previous update is still running.
+- The installed binary's permission bits are preserved. The replacement is a new file owned by the user running the update, so a different owner, group, setuid bit or extended attributes are not carried over. When the install directory is not writable, the command fails and says so; it never escalates privileges itself.
+- Environment:
+  - `GH_TOKEN` or `GITHUB_TOKEN`, if set, authenticates the release lookup to GitHub. This avoids the unauthenticated rate limit, which hosts behind a shared address can hit. The token is not sent with the downloads.
+  - `HTTPS_PROXY` / `NO_PROXY` are honoured.
+
 ### `osm init`
 
 Creates the default config file (dnsmasq-style format).

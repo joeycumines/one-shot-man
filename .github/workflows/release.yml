@@ -1,52 +1,79 @@
 name: Release
 
+# Builds the osm binaries and attaches them to a GitHub release. The release
+# is created first (on GitHub); this workflow only adds assets to it.
+#
+# The asset names, archive layout, and .sha256 sidecars produced here are a
+# contract with `osm update` (internal/selfupdate/asset.go): every installed
+# binary looks for osm-<tag>-<goos>-<goarch>.tar.gz (.zip on windows) with
+# the binary at the archive root. Change neither side alone.
+#
+# Kept aligned with joeycumines/simple-command-output-filter's release
+# workflow: same trigger, action pins, matrix, and asset options.
+
 on:
   release:
-    types: [published]
+    # "published" also fires when a draft is published, and never fires for
+    # an unpublished draft whose tag may not exist yet.
+    types: [ published ]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to build and publish assets for'
+        description: Tag of an existing release to (re)build and attach assets for
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.release_tag }}
+  cancel-in-progress: false
 
 jobs:
-  release-matrix:
-    name: Release Assets (${{ matrix.goos }}/${{ matrix.goarch }})
+  binaries:
+    name: Binaries (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # Upload release assets.
+      contents: write
     strategy:
+      fail-fast: false
       matrix:
         goos: [ linux, windows, darwin ]
         goarch: [ "386", amd64, arm64 ]
         exclude:
-          - goarch: "386"
-            goos: darwin
-          - goarch: arm64
-            goos: windows
+          - goos: darwin
+            goarch: "386"
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
+      - name: Check out the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.release.tag_name || inputs.release_tag }}
+          # Full history and tags, so Go's VCS stamping reports the tag as
+          # the module version (`osm version`).
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Build and publish release binaries
-        uses: wangyoucao577/go-release-action@v1
+      - name: Build and attach the release archive
+        # joeycumines/go-release-action builds its container from the pinned
+        # commit's Dockerfile; upstream v1.55+ pulls a mutable prebuilt image.
+        uses: joeycumines/go-release-action@26c97c02bac1a728958f1f4294370c1e44fc3b1b # main, 2025-12-01
         env:
           CGO_ENABLED: 0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           goos: ${{ matrix.goos }}
           goarch: ${{ matrix.goarch }}
-          goversion: "go.mod"
-          project_path: "./cmd/osm"
-          binary_name: "osm"
-          extra_files: "LICENSE README.md"
-          ldflags: "-s -w"
+          goversion: go.mod
+          project_path: ./cmd/osm
+          binary_name: osm
+          build_flags: -trimpath
+          ldflags: -s -w
+          extra_files: LICENSE README.md
+          md5sum: false
           sha256sum: true
-          retry: 3
           overwrite: true
+          retry: 3
           release_tag: ${{ github.event.release.tag_name || inputs.release_tag }}

@@ -78,6 +78,7 @@ func run() error {
 	helpCmd := command.NewHelpCommand(registry)
 	registry.Register(helpCmd)
 	registry.Register(command.NewVersionCommand(cliVersion()))
+	registry.Register(command.NewUpdateCommand(cliVersion()))
 	registry.Register(command.NewConfigCommand(cfg, configPath))
 	registry.Register(command.NewInitCommand())
 	registry.Register(command.NewScriptingCommand(cfg))

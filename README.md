@@ -207,6 +207,7 @@ Command `osm` is a scripting engine.
 |---|---|
 | `help` | List available commands and usage |
 | `version` | Print the osm version |
+| `update` | Install the latest release over the running binary |
 | `config` | Show or edit configuration |
 | `init` | Initialize a new osm project |
 | `script` | Run a JavaScript file or expression |
@@ -231,11 +232,20 @@ See also [docs/todo.md](docs/todo.md).
 
 ## Quickstart
 
-Install from source:
+Install a release binary: download the archive for your platform from [GitHub Releases](https://github.com/joeycumines/one-shot-man/releases), verify it against its `.sha256` file, and put `osm` (`osm.exe` on Windows) on your `PATH`. For example, on Linux amd64:
 
 ```sh
-go install github.com/joeycumines/one-shot-man/cmd/osm@latest
+tag=vX.Y.Z  # the release to install
+asset="osm-${tag}-linux-amd64.tar.gz"
+curl -fsSLO "https://github.com/joeycumines/one-shot-man/releases/download/${tag}/${asset}"
+curl -fsSLO "https://github.com/joeycumines/one-shot-man/releases/download/${tag}/${asset}.sha256"
+echo "$(cat "${asset}.sha256")  ${asset}" | sha256sum -c -
+tar -xzf "${asset}" osm
 ```
+
+Archives are named `osm-<tag>-<goos>-<goarch>` and use `.tar.gz` for Linux and macOS (`amd64`, `arm64`; Linux also has `386`) and `.zip` for Windows (`386`, `amd64`, `arm64`). Once installed, `osm update` replaces the binary with the latest release.
+
+Build from source: `go install …@latest` does not work, because `go.mod` has a `replace` directive. Clone the repository and run `go build -o osm ./cmd/osm` instead.
 
 Sanity check:
 

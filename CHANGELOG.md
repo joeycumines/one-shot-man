@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `osm update` installs the latest GitHub release over the running binary. It verifies the platform archive against the release's `.sha256` asset and stages the new binary beside the installed one, following symlinks to the real file. The staged binary must pass `version` before it is swapped in: by an atomic rename on Unix, or on Windows by moving the running `osm.exe` aside to `osm.exe.old`. `GH_TOKEN`/`GITHUB_TOKEN` optionally authenticate the release lookup. Implemented in `internal/selfupdate`.
+- Release builds now include `windows/arm64`.
+
+### Changed
+- The release workflow pins `actions/checkout` and the go-release-action fork by commit SHA. It builds with `-trimpath` at the published release's tag and publishes only `.sha256` checksums (no `.md5`). CI moves to SHA-pinned `actions/checkout` v7.0.1 and `actions/setup-go` v7.1.0. Dependabot now tracks GitHub Actions.
+
+### Fixed
+- README install instructions no longer recommend `go install …@latest`, which has failed since v0.6.0 because of the `go.mod` `replace` directive. They now describe release archives and building from a clone.
+
 ## [v0.11.0] - 2026-12-15
 
 ### Added

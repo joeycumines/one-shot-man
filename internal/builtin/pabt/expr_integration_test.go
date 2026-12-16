@@ -77,7 +77,7 @@ func TestExprCondition_JSIntegration(t *testing.T) {
 		bridge, _, _ := setupTestEnv(t)
 		res := executeJS(t, bridge, `
 			(() => {
-				const cond = pabt.newExprCondition("range", "value >= 10 && Value <= 20");
+				const cond = pabt.newExprCondition("range", "value >= 10 && value <= 20");
 				return {
 					match5: cond.match(5),
 					match15: cond.match(15),
@@ -267,7 +267,7 @@ func TestExprCondition_ZeroGojaCallsGuarantee(t *testing.T) {
 func TestExprCondition_CacheSharing(t *testing.T) {
 	ClearExprCache()
 
-	expr := "value >= 100 && Value <= 200"
+	expr := "value >= 100 && value <= 200"
 
 	// Create multiple conditions with same expression
 	cond1 := NewExprCondition("key1", expr)

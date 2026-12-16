@@ -127,25 +127,25 @@ func TestExprCondition_Match_FieldAccess(t *testing.T) {
 		Y int
 	}
 
-	cond := NewExprCondition("pos", "value.X > 0 && Value.Y > 0")
+	cond := NewExprCondition("pos", "value.X > 0 && value.Y > 0")
 
 	if !cond.Match(Point{X: 5, Y: 10}) {
-		t.Error("Match({5,10}) should return true for 'value.X > 0 && Value.Y > 0'")
+		t.Error("Match({5,10}) should return true for 'value.X > 0 && value.Y > 0'")
 	}
 
 	if cond.Match(Point{X: -1, Y: 10}) {
-		t.Error("Match({-1,10}) should return false for 'value.X > 0 && Value.Y > 0'")
+		t.Error("Match({-1,10}) should return false for 'value.X > 0 && value.Y > 0'")
 	}
 
 	if cond.Match(Point{X: 5, Y: -1}) {
-		t.Error("Match({5,-1}) should return false for 'value.X > 0 && Value.Y > 0'")
+		t.Error("Match({5,-1}) should return false for 'value.X > 0 && value.Y > 0'")
 	}
 }
 
 func TestExprCondition_Match_MapAccess(t *testing.T) {
 	ClearExprCache()
 
-	cond := NewExprCondition("data", `Value["name"] == "test"`)
+	cond := NewExprCondition("data", `value["name"] == "test"`)
 
 	if !cond.Match(map[string]any{"name": "test"}) {
 		t.Error("Match with name=test should return true")
@@ -413,7 +413,7 @@ func TestExprCondition_ComplexExpressions(t *testing.T) {
 		},
 		{
 			name:  "string equality",
-			expr:  `Value == "hello"`,
+			expr:  `value == "hello"`,
 			value: "hello",
 			want:  true,
 		},

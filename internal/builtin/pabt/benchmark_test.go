@@ -127,7 +127,7 @@ func BenchmarkEvaluation_FieldAccess(b *testing.B) {
 		Y int
 	}
 
-	exprCond := NewExprCondition("key", "value.X > 0 && Value.Y > 0")
+	exprCond := NewExprCondition("key", "value.X > 0 && value.Y > 0")
 	testPoint := Point{X: 5, Y: 10}
 	exprCond.Match(testPoint) // Pre-compile
 
@@ -157,7 +157,7 @@ func BenchmarkEvaluation_FieldAccess(b *testing.B) {
 func BenchmarkEvaluation_StringEquality(b *testing.B) {
 	ClearExprCache()
 
-	exprCond := NewExprCondition("key", `Value == "hello"`)
+	exprCond := NewExprCondition("key", `value == "hello"`)
 	exprCond.Match("hello") // Pre-compile
 
 	funcCond := NewFuncCondition("key", func(v any) bool {

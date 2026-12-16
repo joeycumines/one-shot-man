@@ -336,7 +336,7 @@ func TestRequire_NewExprCondition(t *testing.T) {
 		bridge, _, _ := setupTestEnv(t)
 		res := executeJS(t, bridge, `
 			(() => {
-				const cond = pabt.newExprCondition("x", "value >= 0 && Value <= 10");
+				const cond = pabt.newExprCondition("x", "value >= 0 && value <= 10");
 				return {
 					inRange: cond.match(5),
 					outOfRange: cond.match(15)

@@ -364,7 +364,7 @@ func TestSpawn_EchoHello(t *testing.T) {
 			t.Fatalf("timed out waiting for output, got so far: %q", output.String())
 		default:
 		}
-		data, readErr := proc.Read()
+		data, readErr := readWithin(t, proc, 5*time.Second)
 		if len(data) > 0 {
 			output.Write(data)
 		}
@@ -437,7 +437,7 @@ func TestSpawn_EnvVars(t *testing.T) {
 			t.Fatalf("timed out, got: %q", output.String())
 		default:
 		}
-		data, readErr := proc.Read()
+		data, readErr := readWithin(t, proc, 5*time.Second)
 		if len(data) > 0 {
 			output.Write(data)
 		}
@@ -494,7 +494,7 @@ func main() {
 			t.Fatalf("timed out, got: %q", output.String())
 		default:
 		}
-		data, readErr := proc.Read()
+		data, readErr := readWithin(t, proc, 5*time.Second)
 		if len(data) > 0 {
 			output.Write(data)
 		}
@@ -536,7 +536,7 @@ func TestSpawn_WorkingDirectory(t *testing.T) {
 			t.Fatalf("timed out, got: %q", output.String())
 		default:
 		}
-		data, readErr := proc.Read()
+		data, readErr := readWithin(t, proc, 5*time.Second)
 		if len(data) > 0 {
 			output.Write(data)
 		}
@@ -808,7 +808,7 @@ func TestProcess_WriteAndReadCat(t *testing.T) {
 			t.Fatalf("timed out, got: %q", output.String())
 		default:
 		}
-		data, readErr := proc.Read()
+		data, readErr := readWithin(t, proc, 5*time.Second)
 		if len(data) > 0 {
 			output.Write(data)
 		}
@@ -922,7 +922,7 @@ func TestSpawn_CommandWithSpaces(t *testing.T) {
 			t.Fatalf("timed out waiting for output, got so far: %q", output.String())
 		default:
 		}
-		data, readErr := proc.Read()
+		data, readErr := readWithin(t, proc, 5*time.Second)
 		if len(data) > 0 {
 			output.Write(data)
 		}
@@ -961,7 +961,7 @@ func TestSpawn_CommandWithSpacesAndExplicitArgs(t *testing.T) {
 			t.Fatalf("timed out waiting for output, got so far: %q", output.String())
 		default:
 		}
-		data, readErr := proc.Read()
+		data, readErr := readWithin(t, proc, 5*time.Second)
 		if len(data) > 0 {
 			output.Write(data)
 		}
@@ -1553,7 +1553,7 @@ func TestConPTY_WriteRead(t *testing.T) {
 			t.Fatalf("timed out waiting for ConPTY echo output, got so far: %q", output.String())
 		default:
 		}
-		data, readErr := proc.Read()
+		data, readErr := readWithin(t, proc, 10*time.Second)
 		if len(data) > 0 {
 			output.Write(data)
 		}

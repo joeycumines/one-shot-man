@@ -59,7 +59,7 @@ func TestPTYSpawn_ForceKill_OrphanSurvival(t *testing.T) {
 			t.Fatalf("timed out waiting for CHILD_PID, got: %q", output.String())
 		default:
 		}
-		data, readErr := proc.Read()
+		data, readErr := readWithin(t, proc, 5*time.Second)
 		if len(data) > 0 {
 			output.Write(data)
 		}

@@ -139,10 +139,12 @@ func TestOutputWatch_GlobalWakeAndDirty(t *testing.T) {
 		t.Fatalf("Register error: %v", err)
 	}
 
-	session.readerCh <- []byte("g")
-
+	// Register before producing output: a wake-up is edge-triggered on a
+	// capacity-one slot, so a watcher created after the output would wait
+	// forever for a signal that already happened.
 	w := m.WatchAnyOutput()
 	defer w.Release()
+	session.readerCh <- []byte("g")
 	deadline := time.After(10 * time.Second)
 	for {
 		select {

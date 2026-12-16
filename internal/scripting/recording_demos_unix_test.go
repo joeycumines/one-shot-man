@@ -55,20 +55,26 @@ func executeVHSOnTape(ctx context.Context, tapePath string) error {
 	return nil
 }
 
-// ensurePrompt waits for a shell prompt or verifies it's already present.
-// This guards against races by ensuring that any trailing '$' is the active
-// shell prompt (it must be the last significant character on the line and
-// not followed by other non-whitespace text). If not present, it waits for a
-// real prompt to appear within the timeout.
+// ensurePrompt waits for the shell prompt at the tail of the buffer.
 func ensurePrompt(ctx context.Context, t *testing.T, r *vhs.InputCaptureRecorder, timeout time.Duration) {
 	t.Helper()
+	ensurePromptSince(ctx, t, r, r.Snapshot(), timeout)
+}
 
-	// 1. Capture state ONCE.
-	snap := r.Snapshot()
+// ensurePromptSince waits for the shell prompt to be the tail of the buffer,
+// checking everything received so far and then any output after since.
+//
+// The baseline comes from the caller, taken before the action that should
+// produce the prompt. Checking the current buffer first covers a prompt that
+// arrived before since was captured (a fast shell), and waiting on since
+// covers one that arrives later; a snapshot taken after the fact would miss
+// the first case forever. The tail check rejects a stale prompt left in the
+// scrollback, which a plain substring match would accept.
+func ensurePromptSince(ctx context.Context, t *testing.T, r *vhs.InputCaptureRecorder, since termtest.Snapshot, timeout time.Duration) {
+	t.Helper()
 
-	// 2. Define logic (unchanged)
+	prompt := getExpectedShellPrompt()
 	isPrompt := func(buf string) bool {
-		prompt := getExpectedShellPrompt()
 		idx := strings.LastIndex(buf, prompt)
 		if idx == -1 {
 			return false
@@ -77,20 +83,10 @@ func ensurePrompt(ctx context.Context, t *testing.T, r *vhs.InputCaptureRecorder
 		return strings.TrimRight(tail, " \t\r\n") == prompt
 	}
 
-	// 3. Check the captured state.
-	// Note: Assuming r.Console().String() matches the snapshot state,
-	// or better, if Snapshot has a String() method, use that.
-	// If not, r.String() is acceptable ONLY if we accept that 'snap'
-	// might be slightly older than 'r.String()', but never newer.
-	// Ideally:
-	currentBuf := r.String()
-	if isPrompt(currentBuf) {
+	if isPrompt(r.String()) {
 		return
 	}
 
-	// 4. Wait relative to the snapshot taken BEFORE the check.
-	// Even if the prompt arrived during step 3, 'snap' (step 1)
-	// does NOT contain it, so 'Expect' will see it as new content.
 	promptCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -98,8 +94,8 @@ func ensurePrompt(ctx context.Context, t *testing.T, r *vhs.InputCaptureRecorder
 		return isPrompt(output)
 	}
 
-	if err := r.Expect(promptCtx, snap, condition, fmt.Sprintf("wait for strict prompt %q", getExpectedShellPrompt())); err != nil {
-		t.Fatalf("Expected prompt %q at tail: %v\nBuffer: %q", getExpectedShellPrompt(), err, r.String())
+	if err := r.Expect(promptCtx, since, condition, fmt.Sprintf("wait for strict prompt %q", prompt)); err != nil {
+		t.Fatalf("Expected prompt %q at tail: %v\nBuffer: %q", prompt, err, r.String())
 	}
 }
 
@@ -218,7 +214,7 @@ func TestRecording_SuperDocument_Visual(t *testing.T) {
 
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command
@@ -413,7 +409,7 @@ func TestRecording_SuperDocument_Shell(t *testing.T) {
 
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command
@@ -579,7 +575,7 @@ func TestRecording_SuperDocument_Interop(t *testing.T) {
 
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command
@@ -684,7 +680,7 @@ func TestRecording_SuperDocument_Interop(t *testing.T) {
 
 	// Wait for shell prompt to return
 	snap = recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 5*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 15*time.Second)
 
 	// Exit the shell
 	typeString(t, recorder, "exit")
@@ -774,7 +770,7 @@ func TestRecording_CodeReview(t *testing.T) {
 
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command
@@ -862,7 +858,7 @@ func TestRecording_CodeReview(t *testing.T) {
 
 	// Wait for outer shell prompt
 	snap = recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 5*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 15*time.Second)
 
 	// Exit the outer shell
 	typeString(t, recorder, "exit")
@@ -951,7 +947,7 @@ func TestRecording_PromptFlow(t *testing.T) {
 
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command
@@ -1048,7 +1044,7 @@ func TestRecording_PromptFlow(t *testing.T) {
 
 	// Wait for outer shell prompt
 	snap = recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 5*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 15*time.Second)
 
 	// Exit the outer shell
 	typeString(t, recorder, "exit")
@@ -1137,7 +1133,7 @@ func TestRecording_Goal(t *testing.T) {
 
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command
@@ -1190,7 +1186,7 @@ func TestRecording_Goal(t *testing.T) {
 
 	// Wait for outer shell prompt
 	snap = recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 5*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 15*time.Second)
 
 	// Exit the outer shell
 	typeString(t, recorder, "exit")
@@ -1268,18 +1264,9 @@ func TestRecording_Quickstart(t *testing.T) {
 
 	cp := recorder.Console()
 
-	expect := func(snap termtest.Snapshot, target string, timeout time.Duration) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
-		if err := recorder.Expect(ctx, snap, termtest.Contains(target), fmt.Sprintf("wait for %q", target)); err != nil {
-			t.Fatalf("Expected %q: %v\nBuffer: %q", target, err, recorder.String())
-		}
-	}
-
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command
@@ -1387,7 +1374,7 @@ func TestRecording_SuperDocument_Visual_Light(t *testing.T) {
 
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command
@@ -1445,7 +1432,7 @@ func TestRecording_SuperDocument_Visual_Light(t *testing.T) {
 
 	// Wait for shell prompt to return
 	snap = recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 5*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 15*time.Second)
 
 	// Exit the shell
 	typeString(t, recorder, "exit")
@@ -1539,7 +1526,7 @@ func TestRecording_Script_BT_Shooter(t *testing.T) {
 
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command to start the game
@@ -1739,7 +1726,7 @@ func TestRecording_Script_PickAndPlace(t *testing.T) {
 
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command to start the simulation
@@ -1878,7 +1865,7 @@ func TestRecording_Example13_SplitPane(t *testing.T) {
 
 	// Wait for shell prompt
 	snap := recorder.Snapshot()
-	expect(snap, getExpectedShellPrompt(), 10*time.Second)
+	ensurePromptSince(ctx, t, recorder, snap, 30*time.Second)
 	recorder.RecordSleep(200 * time.Millisecond)
 
 	// Type the command to start the split pane TUI

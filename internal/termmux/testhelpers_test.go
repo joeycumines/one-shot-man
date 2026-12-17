@@ -3,6 +3,8 @@ package termmux
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -367,36 +369,67 @@ var _ ptyio.BlockingGuard = (*ptTestBlockingGuard)(nil)
 // Cross-platform test program builders
 // ---------------------------------------------------------------------------
 
-// helperBuildMu serializes concurrent Go compiler invocations without sharing
-// any generated files or cache entries between tests.
-var helperBuildMu sync.Mutex
+// Helper programs are shared by every test that needs the same source, so the
+// builds are cached by source hash and serialized: spawning one `go build` per
+// test invocation turns a parallel suite into a process storm. Every freshly
+// linked binary is also a new ad-hoc code signature that macOS policy
+// evaluation (syspolicyd/amfid) must clear before exec can proceed; under that
+// storm the evaluation queue can stall a child indefinitely in dyld, before it
+// reaches main, which manifests as a hang in whatever waits on it. Reusing one
+// binary per source keeps the signature (and its cached policy decision)
+// stable. The directory outlives individual tests because a t.TempDir() would
+// delete a binary another parallel test is still using; TestMain removes it.
+var (
+	helperProgramsMu  sync.Mutex
+	helperPrograms    = map[string]string{}
+	helperProgramsDir string
+)
 
-// buildProgram compiles a Go source string into a test-owned binary.
-// Each test receives an isolated directory so parallel tests cannot share
-// mutable helper files or retain process artifacts beyond t.Cleanup.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if helperProgramsDir != "" {
+		_ = os.RemoveAll(helperProgramsDir)
+	}
+	os.Exit(code)
+}
+
+// buildProgram compiles a Go source string into a cached test binary.
 func buildProgram(t *testing.T, src string) string {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("spawns process to build test helper")
 	}
-	helperBuildMu.Lock()
-	defer helperBuildMu.Unlock()
-	dir := t.TempDir()
-	sourceFile := filepath.Join(dir, "main.go")
+	sum := sha256.Sum256([]byte(src))
+	key := hex.EncodeToString(sum[:12])
+
+	helperProgramsMu.Lock()
+	defer helperProgramsMu.Unlock()
+	if bin, ok := helperPrograms[key]; ok {
+		return bin
+	}
+	if helperProgramsDir == "" {
+		dir, err := os.MkdirTemp("", "osm-termmux-testprog-")
+		if err != nil {
+			t.Fatalf("create helper program dir: %v", err)
+		}
+		helperProgramsDir = dir
+	}
+	sourceFile := filepath.Join(helperProgramsDir, key+".go")
 	if err := os.WriteFile(sourceFile, []byte(src), 0o644); err != nil {
 		t.Fatalf("write helper source: %v", err)
 	}
-	binName := "testprog"
+	binName := "testprog-" + key
 	if runtime.GOOS == "windows" {
 		binName += ".exe"
 	}
-	bin := filepath.Join(dir, binName)
+	bin := filepath.Join(helperProgramsDir, binName)
 	cmd := exec.Command("go", "build", "-o", bin, sourceFile)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("go build helper: %v\n%s", err, stderr.String())
 	}
+	helperPrograms[key] = bin
 	return bin
 }
 

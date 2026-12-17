@@ -1349,7 +1349,7 @@ func testCompletePromptFlowWorkflow(t *testing.T, ctx context.Context, cp *termt
 	if err := cp.SendLine("copy"); err != nil {
 		t.Fatalf("Failed to send copy: %v\nBuffer: %q", err, cp.String())
 	}
-	expect(snap, "tokens", 2*time.Second)
+	expect(snap, "tokens", clipboardStatusTimeout)
 
 	waitExit(t, cp)
 }

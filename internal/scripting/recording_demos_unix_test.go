@@ -26,6 +26,14 @@ func getExpectedShellPrompt() string {
 	return "$"
 }
 
+// clipboardStatusTimeout bounds the wait for the copy command's status line.
+// Copying spawns the clipboard helper (OSM_CLIPBOARD, or the platform utility
+// when it is unset), so the status trails the keystroke by however long a
+// loaded runner takes to schedule that process; the pure-JavaScript command
+// echoes settle in well under a second, which is why they keep the short
+// timeouts.
+const clipboardStatusTimeout = 30 * time.Second
+
 // Recording integration tests that generate VHS tapes as a side effect.
 // These tests ALWAYS run the application and verify correct behavior.
 // Recording output (tapes and GIFs) is only generated when the appropriate flags are set.
@@ -474,7 +482,7 @@ func TestRecording_SuperDocument_Shell(t *testing.T) {
 	if err := recorder.SendKey("\r"); err != nil {
 		t.Fatalf("Failed to send enter: %v", err)
 	}
-	expect(snap, "tokens", 5*time.Second)
+	expect(snap, "tokens", clipboardStatusTimeout)
 	recorder.RecordSleep(400 * time.Millisecond)
 
 	// Exit the osm shell
@@ -846,7 +854,7 @@ func TestRecording_CodeReview(t *testing.T) {
 	if err := recorder.SendKey("\r"); err != nil {
 		t.Fatalf("Failed to send enter: %v", err)
 	}
-	expect(snap, "tokens", 5*time.Second)
+	expect(snap, "tokens", clipboardStatusTimeout)
 	recorder.RecordSleep(400 * time.Millisecond)
 
 	// Exit the osm shell
@@ -1032,7 +1040,7 @@ func TestRecording_PromptFlow(t *testing.T) {
 	if err := recorder.SendKey("\r"); err != nil {
 		t.Fatalf("Failed to send enter: %v", err)
 	}
-	expect(snap, "tokens", 5*time.Second)
+	expect(snap, "tokens", clipboardStatusTimeout)
 	recorder.RecordSleep(400 * time.Millisecond)
 
 	// Exit the osm shell
@@ -1174,7 +1182,7 @@ func TestRecording_Goal(t *testing.T) {
 	if err := recorder.SendKey("\r"); err != nil {
 		t.Fatalf("Failed to send enter: %v", err)
 	}
-	expect(snap, "tokens", 5*time.Second)
+	expect(snap, "tokens", clipboardStatusTimeout)
 	recorder.RecordSleep(400 * time.Millisecond)
 
 	// Exit the osm shell

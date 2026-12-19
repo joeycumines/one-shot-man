@@ -7,12 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.12.1] - 2026-12-19
+
 ### Fixed
-- `internal/command` `TestViewPerformanceRegression` measures CPU time (best of 11 samples) instead of wall-clock time, and no longer runs in parallel, so shared CI runner contention can no longer push a render over its threshold. The macOS CI run for v0.11.0 showed a ~10x wall-clock slowdown (medians of 300ms for `WizardView_PlanReview` and ~1.1s for the 50-split cases against 26ms and 107ms locally) while the renders' CPU cost was unchanged.
-- `internal/scripting` recording demo tests wait for the shell prompt with a strict tail check against a caller-owned snapshot and a load-tolerant timeout: a prompt that arrives before the snapshot is still detected, and CI contention no longer fails the wait.
-- `internal/termmux` `TestOutputWatch_GlobalWakeAndDirty` registers its any-output watcher before producing output. Wake-ups are edge-triggered on a capacity-one slot, so a watcher created afterwards waited forever for a signal that had already happened.
-- `internal/termmux/pty` group-absence checks treat EPERM as absent: the kernel reports it when no member of the group can be signaled, and a live member of an owned group would be our own descendant and therefore signalable. A group ID reused after reap no longer fails PTY teardown with a phantom cleanup error (`TestSpawnShell_Resize`).
-- `internal/termmux/pty` tests share cached helper binaries (built once per source and serialized) instead of spawning a `go build` per test invocation, and every PTY read is bounded. The package previously hung until the test binary's timeout when a child stalled; `go test -count=10 ./internal/termmux/pty/` reproduces the hang before this change and passes in ~72s after it.
+- `internal/termmux/pty` process-group absence treats EPERM as absent: the kernel reports it when no member of the group can be signaled, which covers a group holding only an exited, unreaped leader's zombie and a group ID reused after reap that now belongs to another user's group. PTY teardown no longer fails with a phantom "operation not permitted" cleanup error in those cases.
+- `osm update` reports the swap failure itself instead of wrapping it as a directory-write error. Staging already proved the install directory writable, so the old message's advice to re-run as a user allowed to write there was misleading and hid the real cause, such as a still-running `osm` holding `osm.exe.old` on Windows.
 
 ## [v0.12.0] - 2026-12-15
 
@@ -254,7 +253,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Config file loading rejects symlinks to prevent path traversal attacks
 
-[Unreleased]: https://github.com/joeycumines/one-shot-man/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/joeycumines/one-shot-man/compare/v0.12.1...HEAD
+[v0.12.1]: https://github.com/joeycumines/one-shot-man/compare/v0.12.0...v0.12.1
 [v0.12.0]: https://github.com/joeycumines/one-shot-man/compare/v0.11.0...v0.12.0
 [v0.11.0]: https://github.com/joeycumines/one-shot-man/compare/v0.10.0...v0.11.0
 [v0.10.0]: https://github.com/joeycumines/one-shot-man/compare/v0.9.1...v0.10.0

@@ -42,6 +42,8 @@ func timeoutFromMilliseconds(ms int64) time.Duration {
 func Require(ctx context.Context, adapter *gojaeventloop.Adapter, loop *goeventloop.Loop) func(runtime *goja.Runtime, module *goja.Object) {
 	return func(runtime *goja.Runtime, module *goja.Object) {
 		exports := module.Get("exports").(*goja.Object)
+		// inForeground(): boolean
+		_ = exports.Set("inForeground", func(goja.FunctionCall) goja.Value { return runtime.ToValue(inForeground()) })
 
 		if adapter != nil {
 			// execv(argv, opts?): Promise<{stdout, stderr, code, error, message}>.
@@ -135,6 +137,7 @@ func jsSpawn(baseCtx context.Context, rt *goja.Runtime, adapter *gojaeventloop.A
 					cfg.MaxBufferedOutputBytes = n
 				}
 			}
+			cfg.Stdio = parseStdio(rt, optsObj.Get("stdio"))
 		}
 
 		return adapter.TrackPromise(baseCtx, func(workerCtx context.Context, settle gojaeventloop.TrackedSettlement) {
@@ -262,13 +265,21 @@ func wrapChildProcess(baseCtx context.Context, rt *goja.Runtime, adapter *gojaev
 			handleSettleErr(settle.Settle(false, func(*goja.Runtime) any { return goja.Undefined() }))
 		})
 	})
-	_ = obj.Set("stdin", stdinObj)
+	// As in Node, a stream that is not piped is null: there is nothing here to
+	// read or write.
+	setStream := func(fd int, name string, stream goja.Value) {
+		if child.stdio[fd] != StdioPipe {
+			stream = goja.Null()
+		}
+		_ = obj.Set(name, stream)
+	}
+	setStream(0, "stdin", stdinObj)
 
 	// child.stdout — {read(): Promise<{value: string, done: boolean, truncated?}>}
-	_ = obj.Set("stdout", wrapReadableStream(baseCtx, rt, adapter, loop, child.ReadStdoutContext))
+	setStream(1, "stdout", wrapReadableStream(baseCtx, rt, adapter, loop, child.ReadStdoutContext))
 
 	// child.stderr — {read(): Promise<{value: string, done: boolean, truncated?}>}
-	_ = obj.Set("stderr", wrapReadableStream(baseCtx, rt, adapter, loop, child.ReadStderrContext))
+	setStream(2, "stderr", wrapReadableStream(baseCtx, rt, adapter, loop, child.ReadStderrContext))
 
 	// child.wait(): Promise<{code, signal, treeCleanupError?}>.
 	_ = obj.Set("wait", func(call goja.FunctionCall) goja.Value {

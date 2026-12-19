@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `userk8s` `ModelRoute` shaper transport gains optional `native_normalize_agent_context` (`NativeNormalizeAgentContext`): when set, the route's native Responses serving rewrites call_id-less named `function_call_output` items (Codex untrusted agent context) into user messages carrying the same `<external_NAME>...</external_NAME>` content and named source (`-native-normalize-agent-context`). The field is threaded through the CRD schema and generated deepcopy and projected to JavaScript as `nativeNormalizeAgentContext`, as an optional boolean so explicit `false` stays distinct from unset.
+- `osm:exec` `spawn` accepts Node's `stdio` option: `'pipe'` (default), `'inherit'`, or `'ignore'`, for all three streams or per stream. An inherited stream is `osm`'s own, so a script can run an interactive or streaming command without relaying its output. A child that inherits stdin shares `osm`'s process group on Unix so it can read the terminal, and terminal signals are left to it however often they arrive. `inForeground()` reports whether `osm` is in its terminal's foreground group.
+- `tty` (and `node:tty`) module with `isatty(fd)` for the three standard streams.
+
+### Fixed
+- The terminal's background colour is queried when a script first loads `osm:lipgloss`, not whenever a script starts. Other scripts no longer write escape sequences to the terminal or lose input typed before they start.
 
 ## [v0.12.1] - 2026-12-19
 

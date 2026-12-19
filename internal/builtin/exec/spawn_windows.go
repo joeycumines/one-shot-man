@@ -42,6 +42,18 @@ func setProcAttr(cmd *osexec.Cmd) {
 	cmd.SysProcAttr = attr
 }
 
+// inForeground is always true on Windows: an interrupt exists only as a console
+// event, and the console sends it to every process attached to it.
+func inForeground() bool { return true }
+
+// shareProcessGroup changes nothing on Windows: console input and Ctrl-C reach
+// every process attached to the console, and a Job Object does not affect that.
+func shareProcessGroup(_ *osexec.Cmd, newTree processTreeFactory) processTreeFactory {
+	return newTree
+}
+
+func startSharedProcess(cmd *osexec.Cmd) error { return cmd.Start() }
+
 // isCmdExe reports whether path names cmd.exe (case-insensitively, with or
 // without its extension), matching how Windows resolves the program name.
 func isCmdExe(path string) bool {

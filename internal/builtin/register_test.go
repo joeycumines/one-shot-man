@@ -67,6 +67,8 @@ var allBuiltinModules = []string{
 	"node:crypto",
 	"node:fs",
 	"node:net",
+	"node:tty",
+	"tty",
 }
 
 func TestRegister(t *testing.T) {

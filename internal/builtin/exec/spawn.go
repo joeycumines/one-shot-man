@@ -49,6 +49,10 @@ type SpawnConfig struct {
 	// stderr) retains before the pump blocks on it, propagating backpressure
 	// to the child. Zero or negative means DefaultQueueCapBytes.
 	MaxBufferedOutputBytes int64
+	// Stdio selects what the child's stdin, stdout and stderr are connected
+	// to, in that order. An inherited stdin also keeps the child in this
+	// process's own process group; see sharedProcessTree.
+	Stdio [3]StdioMode
 }
 
 // processTree owns the platform-specific lifetime of a spawned process tree.
@@ -62,6 +66,10 @@ type processTree interface {
 type processTreeFactory func() (processTree, error)
 
 func waitAndCloseProcessTree(cmd *osexec.Cmd, tree processTree) (waitErr, closeErr error) {
+	if _, ok := tree.(sharedProcessTree); ok {
+		// There is no group to retire before the PID is released.
+		return cmd.Wait(), nil
+	}
 	return waitAndCloseProcessTreeWithProbe(cmd, tree, procexit.Observe)
 }
 
@@ -81,7 +89,8 @@ func waitAndCloseProcessTreeWithProbe(cmd *osexec.Cmd, tree processTree, probe f
 	return waitUnobservedProcessTree(cmd, tree, probeErr)
 }
 
-// ChildProcess represents a running child process with piped I/O.
+// ChildProcess represents a running child process. Streams that are not piped
+// read as already ended and reject writes.
 type ChildProcess struct {
 	mu     sync.Mutex
 	cmd    *osexec.Cmd
@@ -108,6 +117,8 @@ type ChildProcess struct {
 	// abort cuts the output pump drain promptly.
 	abort     chan struct{}
 	abortOnce sync.Once
+
+	stdio [3]StdioMode // from SpawnConfig, immutable
 
 	// Pipe management (nil when not piped).
 	stdinPipe io.WriteCloser
@@ -302,7 +313,7 @@ func (c *ChildProcess) readPipe(ctx context.Context, q *pipeQueue) (string, bool
 	}
 }
 
-// SpawnChild starts a child process with piped I/O.
+// SpawnChild starts a child process with the configured standard streams.
 func SpawnChild(ctx context.Context, cfg SpawnConfig) (*ChildProcess, error) {
 	return spawnChild(ctx, cfg, newProcessTree)
 }
@@ -360,37 +371,38 @@ func spawnChild(ctx context.Context, cfg SpawnConfig, newTree processTreeFactory
 
 	setProcAttr(cmd)
 
-	stdinPipe, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
+	start, leaveForeground := cmd.Start, func() {}
+	if cfg.Stdio[0] == StdioInherit {
+		newTree = shareProcessGroup(cmd, newTree)
+		start = func() error { return startSharedProcess(cmd) }
 	}
 
-	stdoutReader, stdoutWriter, err := os.Pipe()
+	stdinPipe, err := openChildInput(cmd, cfg.Stdio[0])
 	if err != nil {
-		_ = stdinPipe.Close()
 		return nil, err
 	}
-	cmd.Stdout = stdoutWriter
-
-	stderrReader, stderrWriter, err := os.Pipe()
-	if err != nil {
-		_ = stdinPipe.Close()
-		_ = stdoutReader.Close()
-		_ = stdoutWriter.Close()
+	var stdout, stderr childOutput
+	closeStreams := func() error {
+		return errors.Join(
+			closeChildInput(stdinPipe),
+			stdout.Close(),
+			stdout.closeWriter(),
+			stderr.Close(),
+			stderr.closeWriter(),
+		)
+	}
+	if stdout, cmd.Stdout, err = openChildOutput(cfg.Stdio[1], os.Stdout); err != nil {
+		_ = closeStreams()
 		return nil, err
 	}
-	cmd.Stderr = stderrWriter
+	if stderr, cmd.Stderr, err = openChildOutput(cfg.Stdio[2], os.Stderr); err != nil {
+		_ = closeStreams()
+		return nil, err
+	}
 
 	tree, err := newTree()
 	if err != nil {
-		cleanupErr := errors.Join(
-			stdinPipe.Close(),
-			stdoutReader.Close(),
-			stdoutWriter.Close(),
-			stderrReader.Close(),
-			stderrWriter.Close(),
-		)
-		return nil, errors.Join(err, cleanupErr)
+		return nil, errors.Join(err, closeStreams())
 	}
 	// CommandContext's default cancellation kills only the direct child.
 	// Route cancellation through the platform tree owner instead.
@@ -398,36 +410,26 @@ func spawnChild(ctx context.Context, cfg SpawnConfig, newTree processTreeFactory
 		return tree.kill(cmd)
 	}
 
-	if err := cmd.Start(); err != nil {
-		cleanupErr := errors.Join(
-			tree.close(cmd),
-			stdinPipe.Close(),
-			stdoutReader.Close(),
-			stdoutWriter.Close(),
-			stderrReader.Close(),
-			stderrWriter.Close(),
-		)
-		return nil, errors.Join(err, cleanupErr)
+	if cfg.Stdio[0] == StdioInherit {
+		leaveForeground = enterForeground()
+	}
+	if err := start(); err != nil {
+		leaveForeground()
+		return nil, errors.Join(err, tree.close(cmd), closeStreams())
 	}
 	if err := tree.attach(cmd); err != nil {
+		defer leaveForeground()
 		killErr := cmd.Process.Kill()
 		closeErr := tree.close(cmd)
 		waitErr := cmd.Wait()
 		if closeErr != nil {
 			closeErr = &processTreeCloseError{err: closeErr}
 		}
-		cleanupErr := errors.Join(killErr, waitErr, closeErr)
-		_ = stdinPipe.Close()
-		_ = stdoutReader.Close()
-		_ = stdoutWriter.Close()
-		_ = stderrReader.Close()
-		_ = stderrWriter.Close()
-		return nil, errors.Join(err, cleanupErr)
+		_ = closeStreams()
+		return nil, errors.Join(err, killErr, waitErr, closeErr)
 	}
-	_ = stdoutWriter.Close()
-	_ = stderrWriter.Close()
-	stdoutPipe := io.ReadCloser(stdoutReader)
-	stderrPipe := io.ReadCloser(stderrReader)
+	_ = stdout.closeWriter()
+	_ = stderr.closeWriter()
 
 	child := &ChildProcess{
 		cmd:       cmd,
@@ -435,6 +437,7 @@ func spawnChild(ctx context.Context, cfg SpawnConfig, newTree processTreeFactory
 		done:      make(chan struct{}),
 		settled:   make(chan struct{}),
 		abort:     make(chan struct{}),
+		stdio:     cfg.Stdio,
 		stdinPipe: stdinPipe,
 		stdout:    newPipeQueue(cfg.MaxBufferedOutputBytes),
 		stderr:    newPipeQueue(cfg.MaxBufferedOutputBytes),
@@ -445,15 +448,15 @@ func spawnChild(ctx context.Context, cfg SpawnConfig, newTree processTreeFactory
 	stopAbort := context.AfterFunc(ctx, child.AbortDrain)
 
 	var pumpWg sync.WaitGroup
-	pumpWg.Add(2)
-	go func() {
-		defer pumpWg.Done()
-		child.pumpPipe(stdoutPipe, &child.stdout)
-	}()
-	go func() {
-		defer pumpWg.Done()
-		child.pumpPipe(stderrPipe, &child.stderr)
-	}()
+	startPump := func(output childOutput, q *pipeQueue) {
+		if output.reader == nil {
+			q.close()
+			return
+		}
+		pumpWg.Go(func() { child.pumpPipe(output.reader, q) })
+	}
+	startPump(stdout, &child.stdout)
+	startPump(stderr, &child.stderr)
 
 	// Reap the direct child independently of pipe pumps. Descendants can inherit
 	// the pipes and keep them open after the direct child exits, so waiting for
@@ -461,6 +464,7 @@ func spawnChild(ctx context.Context, cfg SpawnConfig, newTree processTreeFactory
 	go func() {
 		defer stopAbort()
 		waitErr, closeErr := waitAndCloseProcessTree(cmd, tree)
+		leaveForeground()
 
 		// recordExit and close(done) are deliberately separate: recordExit
 		// publishes the observed status under mu first, so a caller whose
@@ -474,7 +478,7 @@ func spawnChild(ctx context.Context, cfg SpawnConfig, newTree processTreeFactory
 			close(pumpDone)
 		}()
 		close(child.done)
-		child.settlePumps(outputEOFCeiling, child.abort, pumpDone, stdoutPipe, stderrPipe)
+		child.settlePumps(outputEOFCeiling, child.abort, pumpDone, stdout, stderr)
 		close(child.settled)
 	}()
 
@@ -787,7 +791,8 @@ func (c *ChildProcess) Pid() int {
 	return -1
 }
 
-// Signal delivers a named signal to the child's process group.
+// Signal delivers a named signal to the child's process group, or to the child
+// alone when it shares this process's group.
 func (c *ChildProcess) Signal(name string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -13,6 +13,9 @@ func TestMain(m *testing.M) {
 	if mode := os.Getenv(outputLifecycleHelperEnv); mode != "" {
 		runOutputLifecycleHelper(mode)
 	}
+	if mode := os.Getenv(stdioHelperEnv); mode != "" {
+		os.Exit(runStdioHelper(mode))
+	}
 	if os.Getenv(escaperHelperEnv) == "1" {
 		runEscaperHelper()
 	}

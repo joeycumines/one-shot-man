@@ -108,6 +108,7 @@ func Require(manager *Manager) func(runtime *goja.Runtime, module *goja.Object) 
 		}
 	}
 	return func(runtime *goja.Runtime, module *goja.Object) {
+		manager.detectBackground()
 		exports := runtime.NewObject()
 		_ = module.Set("exports", exports)
 
@@ -717,7 +718,7 @@ func Require(manager *Manager) func(runtime *goja.Runtime, module *goja.Object) 
 		})
 
 		_ = exports.Set("hasDarkBackground", func(call goja.FunctionCall) goja.Value {
-			// Use the cached value computed at manager creation time.
+			// Use the cached value computed when the module was first loaded.
 			if manager.detectedDarkBackground == nil {
 				return runtime.ToValue(true) // fallback
 			}

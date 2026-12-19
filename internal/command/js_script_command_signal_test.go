@@ -277,3 +277,41 @@ func TestJSScriptCommand_Execute_DoubleSigintForcesTermination(t *testing.T) {
 		t.Fatalf("double SIGINT took %v to terminate; force path did not fire", elapsed)
 	}
 }
+
+// A child that holds stdin owns the terminal's signals, so repeats reach the
+// listener instead of forcing termination, and do not count once it has exited.
+func TestJSScriptCommand_Execute_RepeatedSigintWithForegroundChild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns JS runtime and delivers real signals")
+	}
+	requireSignalTestPlatform(t)
+
+	cmd := newExitChannelScriptCommand(t, `
+		var child = null, interrupts = 0;
+		process.on("SIGINT", function () {
+			output.print("interrupt-" + ++interrupts);
+			if (interrupts === 3) { child.signal("SIGTERM"); }
+			if (interrupts === 4) { process.exit(5); }
+		});
+		setTimeout(function () { process.exit(9); }, 30000);
+		require("osm:exec").spawn("sleep", ["30"], { stdio: ["inherit", "ignore", "ignore"] }).then(function (c) {
+			child = c;
+			output.print("signal-ready");
+			return c.wait();
+		}).then(function (result) { output.print("child-" + result.signal); });
+	`)
+
+	stdout, stderr, done := startSignalCommand(t, cmd, nil)
+	for _, want := range []string{"interrupt-1", "interrupt-2", "child-SIGTERM", "interrupt-4"} {
+		sendSignalToSelf(t, syscall.SIGINT)
+		if want == "interrupt-4" {
+			break // the listener exits, which may end the output first
+		}
+		stdout.waitFor(t, done, want)
+	}
+	err := waitSignalCommand(t, done)
+	var exitErr *ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 5 {
+		t.Fatalf("Execute error = %v, want the listener's exit status 5\nstdout=%q\nstderr=%q", err, stdout.String(), stderr.String())
+	}
+}

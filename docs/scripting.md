@@ -234,8 +234,8 @@ capture; an error closing a pipe after EOF does not make its capture incomplete.
 `execv` has no output byte cap. The remaining drain after process-tree teardown
 is bounded by 30 seconds and by `opts.timeoutMs` when configured.
 
-`spawn(cmd, args, opts?)` supports `cwd`, `env`, `envReplace`, `timeoutMs`, and
-`maxBufferedOutputBytes`. Its child handle provides:
+`spawn(cmd, args, opts?)` supports `cwd`, `env`, `envReplace`, `timeoutMs`,
+`maxBufferedOutputBytes`, and `stdio`. Its child handle provides:
 
 | Method | Result and completion boundary |
 |--------|--------------------------------|
@@ -244,6 +244,26 @@ is bounded by 30 seconds and by `opts.timeoutMs` when configured.
 | `wait()` | `Promise<{code, signal, treeCleanupError?}>` once the direct child is reaped. A recorded exit wins over concurrent caller cancellation; a wait cancelled before the exit was recorded rejects. `signal` is a POSIX signal name or `null`, and is always `null` on Windows. |
 | `kill()` | Terminates the process tree and aborts pending output draining, including draining that remains after the direct child has exited. |
 | `signal(name)` | Sends the named signal; on Windows this terminates the process tree. |
+
+`stdio` takes Node's values: `'pipe'` (the default), `'inherit'`, or `'ignore'`,
+for all three streams or as an array for stdin, stdout, and stderr. An inherited
+stream is the one `osm` itself has, so terminal identity, bytes, and timing are
+untouched; an ignored stream is the null device. The handle's property for a
+stream that is not piped is `null`. Other values, including descriptor numbers
+and streams, throw a `TypeError`.
+
+A child that inherits stdin stays in `osm`'s process group on Unix, because a
+terminal can be read only by its foreground group. Terminal signals such as
+Ctrl-C therefore reach the child directly as well as `osm`, so a script should
+not forward them again. `exec.inForeground()` reports whether `osm` is in its
+terminal's foreground group, whatever its own streams are; when it is not, no
+Ctrl-C can have reached the child. A signal sent to the whole process group still
+has, and a script cannot tell that from one sent to `osm` alone. `signal()`, `kill()`, and timeouts then act on
+the direct child only, and its descendants are not cleaned up when it exits.
+
+While such a child runs, `osm` discards SIGQUIT, and a repeated SIGINT or SIGTERM
+goes to a non-interactive script's `process.on` listeners each time. Otherwise a second signal
+of the same kind terminates the script at once.
 
 Exit status, output completeness, and process-tree cleanup are separate facts.
 When teardown of a started child's process tree fails, `execv()` results and
@@ -994,8 +1014,8 @@ release, `osm` will evaluate adopting it.
 
 ## Node-compatible built-ins
 
-The runtime provides a limited asynchronous subset of Node's `crypto`, `fs`,
-and `net` modules. Each resolves under both its bare name and its `node:`
+The runtime provides a limited subset of Node's `crypto`, `fs`, `net`, and
+`tty` modules, asynchronous wherever an operation can wait. Each resolves under both its bare name and its `node:`
 alias; this is not a complete Node.js implementation.
 
 - **`crypto`** provides `randomBytes(size)`, which returns a promise for a
@@ -1016,6 +1036,8 @@ alias; this is not a complete Node.js implementation.
   emits `connect`, `data`, `error`, and `close` events. `host` defaults to
   `127.0.0.1`. Socket `write` calls preserve queue order; `end` can send final
   data and half-close the connection, while `destroy` cancels it.
+- **`tty`** provides `isatty(fd)`, which reports whether standard input (`0`),
+  output (`1`), or error (`2`) is a terminal. Any other value reports `false`.
 
 These modules expose local filesystem, network, and cryptographic operations;
 see the [security model](security.md) for their execution boundary.

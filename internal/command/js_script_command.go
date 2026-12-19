@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"github.com/joeycumines/one-shot-man/internal/builtin/exec"
 	"github.com/joeycumines/one-shot-man/internal/config"
 	"github.com/joeycumines/one-shot-man/internal/scripting"
 )
@@ -191,7 +192,9 @@ func (c *jsScriptCommand) Execute(args []string, stdout, stderr io.Writer) (retE
 // was already gone — the context is cancelled, which terminates the runtime,
 // and fallback() later reports Node's default status (128 plus the signal
 // number). A second signal of the same kind cancels unconditionally: that is
-// Node's force-terminate contract. stop removes the notification and releases
+// Node's force-terminate contract. Signals that arrive while a child holds this
+// process's stdin do not count towards it: an interactive child may take any
+// number of Ctrl-Cs, and forcing here would kill it. stop removes the notification and releases
 // the handler goroutine.
 func startNodeSignalDelivery(engine *scripting.Engine, forceCancel context.CancelFunc) (func() int, func()) {
 	counts := make(map[string]int)
@@ -203,12 +206,14 @@ func startNodeSignalDelivery(engine *scripting.Engine, forceCancel context.Cance
 	finished := make(chan struct{})
 	handleSignal := func(sig os.Signal) {
 		name := signalName(sig)
-		counts[name]++
-		if counts[name] > 1 {
-			// Second signal of the same kind: force terminate.
-			fallbackStatus.CompareAndSwap(0, int64(128+signalNumber(sig)))
-			forceCancel()
-			return
+		if !exec.ForegroundChild() {
+			counts[name]++
+			if counts[name] > 1 {
+				// Second signal of the same kind: force terminate.
+				fallbackStatus.CompareAndSwap(0, int64(128+signalNumber(sig)))
+				forceCancel()
+				return
+			}
 		}
 		if engine.DeliverSignal(name) {
 			// A listener received the signal; the script decides.

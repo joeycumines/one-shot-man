@@ -15,8 +15,8 @@ import (
 // In v2, lipgloss no longer uses a Renderer - styles are standalone and
 // auto-downsample based on terminal capabilities when using lipgloss.Println/Sprint.
 type Manager struct {
-	// detectedDarkBackground holds the cached result of HasDarkBackground.
-	// nil means detection was unavailable and the dark fallback is used.
+	input, output *os.File
+	// detectedDarkBackground is nil until detectBackground has run.
 	detectedDarkBackground *bool
 }
 
@@ -60,15 +60,18 @@ func NewManager(opts ...ManagerOption) (*Manager, error) {
 			return nil, fmt.Errorf("lipgloss: %w", err)
 		}
 	}
-	m := &Manager{}
-	if cfg.input != nil && cfg.output != nil && canQueryTerminalBackground(cfg.input, cfg.output) {
-		m.detectedDarkBackground = new(bool)
-		*m.detectedDarkBackground = lipgloss.HasDarkBackground(cfg.input, cfg.output)
-	} else {
-		m.detectedDarkBackground = new(bool)
-		*m.detectedDarkBackground = true
+	return &Manager{input: cfg.input, output: cfg.output}, nil
+}
+
+// detectBackground queries the terminal once, when a script first loads the
+// module. The query writes to the terminal and consumes pending input, so a
+// script that never styles anything must not trigger it.
+func (m *Manager) detectBackground() {
+	if m.detectedDarkBackground != nil {
+		return
 	}
-	return m, nil
+	dark := !canQueryTerminalBackground(m.input, m.output) || lipgloss.HasDarkBackground(m.input, m.output)
+	m.detectedDarkBackground = &dark
 }
 
 // canQueryTerminalBackground returns true only if both in and out are real terminals,

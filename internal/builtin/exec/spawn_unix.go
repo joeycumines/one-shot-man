@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"os"
 	osexec "os/exec"
+	"os/signal"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/joeycumines/one-shot-man/internal/termmux/pty/procexit"
 )
@@ -18,6 +21,47 @@ import (
 // negative process-group ID.
 func setProcAttr(cmd *osexec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+}
+
+// shareProcessGroup keeps cmd in this process's group instead of leading its
+// own. A terminal lets only its foreground group read it, so a child that
+// inherits stdin from one must belong to the group the shell put there. Job
+// control and terminal signals then reach both processes together.
+func shareProcessGroup(cmd *osexec.Cmd, _ processTreeFactory) processTreeFactory {
+	cmd.SysProcAttr = nil
+	return func() (processTree, error) { return sharedProcessTree{}, nil }
+}
+
+// inForeground reports whether this process is in the foreground group of its
+// controlling terminal, whatever its standard streams are.
+func inForeground() bool {
+	terminal, err := os.OpenFile("/dev/tty", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return false
+	}
+	defer terminal.Close()
+	group, err := unix.IoctlGetInt(int(terminal.Fd()), unix.TIOCGPGRP)
+	return err == nil && group == syscall.Getpgrp()
+}
+
+var sharedStartMu sync.Mutex
+
+// startSharedProcess starts cmd with the default disposition for the job-control
+// signals a terminal sends to background readers and writers. This process may
+// ignore them (internal/termmux does), and an ignored signal stays ignored
+// across exec: the child would then get EIO from the terminal instead of being
+// stopped, and fail when resumed with fg. A caught signal is reset by exec, so
+// catch them for the duration of the start.
+func startSharedProcess(cmd *osexec.Cmd) error {
+	sharedStartMu.Lock()
+	defer sharedStartMu.Unlock()
+	for _, sig := range []os.Signal{syscall.SIGTTIN, syscall.SIGTTOU} {
+		if signal.Ignored(sig) {
+			signal.Notify(make(chan os.Signal, 1), sig)
+			defer signal.Ignore(sig)
+		}
+	}
+	return cmd.Start()
 }
 
 // The tree owns the negative-PID signaling authority until close retires it.

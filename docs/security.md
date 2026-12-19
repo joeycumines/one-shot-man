@@ -39,7 +39,7 @@ Native modules are registered in `internal/builtin/register.go`. The JS
 `require()` system only loads:
 
 1. **`osm:` prefixed modules** — explicitly registered Go functions
-2. **Node-standard modules** — the async-only `fs`, `net` and `crypto`
+2. **Node-standard modules** — the `fs`, `net`, `crypto` and `tty`
    subsets, loadable under both their bare names and their `node:`-prefixed
    aliases (`require('fs')` and `require('node:fs')` both resolve)
 3. **File-based modules** — `.js` files from configured module paths
@@ -56,7 +56,7 @@ outside the registered set (for example `require('node:test')`) fails too.
 | `execv(argv[], opts?)` | Uses `exec.CommandContext` — **no shell**. Arguments are passed directly, not interpreted. Returns a Promise; `opts.timeoutMs` bounds execution. |
 | `spawn(cmd, args[], opts?)` | Uses `exec.CommandContext` — **no shell**. Returns a Promise that resolves to a streaming `ChildHandle`; `opts.timeoutMs` bounds the process tree. `opts.envReplace` prevents inheritance of the caller's environment. |
 
-- **Stdin:** `execv` uses `os.Stdin`; `spawn` exposes a piped `ChildHandle.stdin`.
+- **Stdin:** `execv` uses `os.Stdin`; `spawn` exposes a piped `ChildHandle.stdin` unless `opts.stdio` inherits or ignores it. An inherited stream gives the child direct access to the user's terminal or pipe.
 - **No shell expansion:** `execv(['echo', '$(id)'])` outputs the literal `$(id)`; `spawn` passes arguments directly too.
 
 #### `osm:os` — File Operations
@@ -158,13 +158,13 @@ The Goja VM exposes exactly these globals:
 The `require()` function resolves modules in this order:
 
 1. Check registered native modules (`osm:` plus the Node-standard
-   `fs`/`net`/`crypto` under both their bare and `node:`-prefixed names)
+   `fs`/`net`/`crypto`/`tty` under both their bare and `node:`-prefixed names)
 2. Check file paths relative to the requiring module
 3. Check configured module search paths (`WithModulePaths`)
 4. Walk parent directories for `node_modules/` folders
 
 Unknown prefixes (`go:`, and any `node:` name outside the registered
-fs/net/crypto set) are rejected. The `shebangStrippingLoader` removes `#!`
+fs/net/crypto/tty set) are rejected. The `shebangStrippingLoader` removes `#!`
 lines from loaded files for Unix compatibility.
 
 `__dirname` and `__filename` are set per-module by the CommonJS loader, not

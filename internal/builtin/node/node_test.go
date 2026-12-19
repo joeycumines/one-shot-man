@@ -22,6 +22,7 @@ func runScript(t *testing.T, script string) string {
 	registry.RegisterNativeModule("fs", FsRequire(ctx, provider.Adapter()))
 	registry.RegisterNativeModule("net", NetRequire(ctx, provider.Adapter(), provider.Loop()))
 	registry.RegisterNativeModule("crypto", CryptoRequire(ctx, provider.Adapter()))
+	registry.RegisterNativeModule("tty", TtyRequire)
 
 	resultCh := make(chan string, 1)
 	runErrCh := make(chan error, 1)

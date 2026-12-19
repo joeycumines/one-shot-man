@@ -13,11 +13,14 @@ func TestNewManager(t *testing.T) {
 	manager, err := NewManager()
 	require.NoError(t, err)
 	assert.NotNil(t, manager)
+	assert.Nil(t, manager.detectedDarkBackground, "creating a manager must not query the terminal")
+	manager.detectBackground()
 	assert.True(t, *manager.detectedDarkBackground)
 
 	// Options testing
 	mFiles, err := NewManager(WithFiles(nil, nil))
 	require.NoError(t, err)
+	mFiles.detectBackground()
 	assert.True(t, *mFiles.detectedDarkBackground)
 
 	_, err = NewManager(nil)

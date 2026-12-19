@@ -231,12 +231,12 @@ func TestSessionManagerCapture_JSBinding_ColorFields(t *testing.T) {
 		globalThis.result = await (async function () {
 			for (var i = 0; i < 100; i++) {
 				var snap = tuiMux.capture(sessionID);
-				if (snap && snap.defaultBG === '#201f26') {
+				if (snap && snap.defaultBG === '#201f26' && snap.cursorColor) {
 					return JSON.stringify(snap.defaultBG + '|' + snap.defaultFG + '|' + snap.cursorColor);
 				}
 				await new Promise(function (r) { setTimeout(r, 10); });
 			}
-			throw new Error('capture never reported defaultBG; last=' + JSON.stringify(tuiMux.capture(sessionID)));
+			throw new Error('capture never reported both colours; last=' + JSON.stringify(tuiMux.capture(sessionID)));
 		})();
 	`)
 	if err != nil {

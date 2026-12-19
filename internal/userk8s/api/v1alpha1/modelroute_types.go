@@ -229,6 +229,12 @@ type ShaperTransportConfig struct {
 	// oversized tool-schema enum truncation (-native-truncate-enums).
 	// +optional
 	NativeTruncateEnums *bool `json:"native_truncate_enums,omitempty"`
+
+	// NativeNormalizeAgentContext opts this route's native Responses serving
+	// into rewriting call_id-less named function_call_output items (Codex
+	// untrusted agent context) as user messages (-native-normalize-agent-context).
+	// +optional
+	NativeNormalizeAgentContext *bool `json:"native_normalize_agent_context,omitempty"`
 }
 
 // ModelRouteList is the list form of ModelRoute.

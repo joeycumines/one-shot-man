@@ -178,6 +178,12 @@ spec:
                         description: LimitAll enables limiting all requests, not just
                           matching routes (-limit-all).
                         type: boolean
+                      native_normalize_agent_context:
+                        description: |-
+                          NativeNormalizeAgentContext opts this route's native Responses serving
+                          into rewriting call_id-less named function_call_output items (Codex
+                          untrusted agent context) as user messages (-native-normalize-agent-context).
+                        type: boolean
                       native_truncate_enums:
                         description: |-
                           NativeTruncateEnums opts this route's native serving into

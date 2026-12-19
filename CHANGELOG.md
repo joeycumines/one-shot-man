@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.13.0] - 2026-12-19
+
+### Added
+- `userk8s` `ModelRoute` shaper transport gains optional `native_normalize_agent_context` (`NativeNormalizeAgentContext`): when set, the route's native Responses serving rewrites call_id-less named `function_call_output` items (Codex untrusted agent context) into user messages carrying the same `<external_NAME>...</external_NAME>` content and named source (`-native-normalize-agent-context`). The field is threaded through the CRD schema and generated deepcopy and projected to JavaScript as `nativeNormalizeAgentContext`, as an optional boolean so explicit `false` stays distinct from unset.
+
 ## [v0.12.1] - 2026-12-19
 
 ### Fixed
@@ -253,7 +258,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Config file loading rejects symlinks to prevent path traversal attacks
 
-[Unreleased]: https://github.com/joeycumines/one-shot-man/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/joeycumines/one-shot-man/compare/v0.13.0...HEAD
+[v0.13.0]: https://github.com/joeycumines/one-shot-man/compare/v0.12.1...v0.13.0
 [v0.12.1]: https://github.com/joeycumines/one-shot-man/compare/v0.12.0...v0.12.1
 [v0.12.0]: https://github.com/joeycumines/one-shot-man/compare/v0.11.0...v0.12.0
 [v0.11.0]: https://github.com/joeycumines/one-shot-man/compare/v0.10.0...v0.11.0

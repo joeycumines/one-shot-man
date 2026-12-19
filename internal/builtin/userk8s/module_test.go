@@ -3,6 +3,7 @@ package userk8smod
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -717,39 +718,49 @@ spec:
       concurrency: 1` + shaperExtra + `
 `
 	}
-	cases := []struct {
-		name  string
-		extra string
-		key   string
-		want  any
+	for _, field := range []struct {
+		name    string
+		jsField string
 	}{
-		{"trueRoute", "\n      native_truncate_enums: true", "isTrue", true},
-		{"falseRoute", "\n      native_truncate_enums: false", "isFalse", true},
-		{"absentRoute", "", "isAbsent", true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "catalog.yaml")
-			if err := os.WriteFile(path, []byte(docFor(tc.name, tc.extra)), 0o600); err != nil {
-				t.Fatalf("writing catalog: %v", err)
+		{"native_truncate_enums", "nativeTruncateEnums"},
+		{"native_normalize_agent_context", "nativeNormalizeAgentContext"},
+	} {
+		t.Run(field.name, func(t *testing.T) {
+			cases := []struct {
+				name  string
+				extra string
+				key   string
+				want  any
+			}{
+				{"trueRoute", fmt.Sprintf("\n      %s: true", field.name), "isTrue", true},
+				{"falseRoute", fmt.Sprintf("\n      %s: false", field.name), "isFalse", true},
+				{"absentRoute", "", "isAbsent", true},
 			}
-			_, runAsync := newRuntime(t, Options{Source: SourceFiles, Artifacts: []string{path}})
-			value, err := runAsync(`
-				const loaded = await userk8s.load();
-				const route = loaded.routes.find(function (r) { return r.name === "` + tc.name + `"; });
-				const shaper = route && route.transport && route.transport.shaper;
-				__collect({
-					isTrue: !!shaper && shaper.nativeTruncateEnums === true,
-					isFalse: !!shaper && shaper.nativeTruncateEnums === false,
-					isAbsent: !!shaper && shaper.nativeTruncateEnums === undefined
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					path := filepath.Join(t.TempDir(), "catalog.yaml")
+					if err := os.WriteFile(path, []byte(docFor(tc.name, tc.extra)), 0o600); err != nil {
+						t.Fatalf("writing catalog: %v", err)
+					}
+					_, runAsync := newRuntime(t, Options{Source: SourceFiles, Artifacts: []string{path}})
+					value, err := runAsync(`
+						const loaded = await userk8s.load();
+						const route = loaded.routes.find(function (r) { return r.name === "` + tc.name + `"; });
+						const shaper = route && route.transport && route.transport.shaper;
+						__collect({
+							isTrue: !!shaper && shaper.` + field.jsField + ` === true,
+							isFalse: !!shaper && shaper.` + field.jsField + ` === false,
+							isAbsent: !!shaper && shaper.` + field.jsField + ` === undefined
+						})
+					`)
+					if err != nil {
+						t.Fatalf("load(): %v", err)
+					}
+					got := value.Export().(map[string]any)
+					if got[tc.key] != tc.want {
+						t.Errorf("%s: got %#v, want %#v (all: %#v)", tc.key, got[tc.key], tc.want, got)
+					}
 				})
-			`)
-			if err != nil {
-				t.Fatalf("load(): %v", err)
-			}
-			got := value.Export().(map[string]any)
-			if got[tc.key] != tc.want {
-				t.Errorf("%s: got %#v, want %#v (all: %#v)", tc.key, got[tc.key], tc.want, got)
 			}
 		})
 	}

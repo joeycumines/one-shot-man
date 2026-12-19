@@ -13,8 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/joeycumines/one-shot-man/internal/termmux/pty/procexit"
 )
 
 // DefaultBufSize is the read buffer size for pipe pump goroutines.
@@ -50,8 +48,8 @@ type SpawnConfig struct {
 	// to the child. Zero or negative means DefaultQueueCapBytes.
 	MaxBufferedOutputBytes int64
 	// Stdio selects what the child's stdin, stdout and stderr are connected
-	// to, in that order. An inherited stdin also keeps the child in this
-	// process's own process group; see sharedProcessTree.
+	// to, in that order. On Unix, an inherited stdin also keeps the child in
+	// this process's own process group; see sharedProcessTree.
 	Stdio [3]StdioMode
 }
 
@@ -64,14 +62,6 @@ type processTree interface {
 }
 
 type processTreeFactory func() (processTree, error)
-
-func waitAndCloseProcessTree(cmd *osexec.Cmd, tree processTree) (waitErr, closeErr error) {
-	if _, ok := tree.(sharedProcessTree); ok {
-		// There is no group to retire before the PID is released.
-		return cmd.Wait(), nil
-	}
-	return waitAndCloseProcessTreeWithProbe(cmd, tree, procexit.Observe)
-}
 
 func waitAndCloseProcessTreeWithProbe(cmd *osexec.Cmd, tree processTree, probe func(*os.Process) (bool, error)) (waitErr, closeErr error) {
 	preClose, probeErr := probe(cmd.Process)

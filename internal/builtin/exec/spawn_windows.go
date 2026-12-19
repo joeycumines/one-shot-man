@@ -14,6 +14,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/joeycumines/one-shot-man/internal/termmux/pty/procexit"
 )
 
 // setProcAttr starts the child suspended so it can be assigned to a Job Object
@@ -67,6 +69,10 @@ func closeProcessTreeAfterReap(cmd *osexec.Cmd, tree processTree, closeErr error
 	}
 	// The Job Object remains owned independently of the direct child's PID.
 	return tree.close(cmd)
+}
+
+func waitAndCloseProcessTree(cmd *osexec.Cmd, tree processTree) (waitErr, closeErr error) {
+	return waitAndCloseProcessTreeWithProbe(cmd, tree, procexit.Observe)
 }
 
 func waitUnobservedProcessTree(cmd *osexec.Cmd, tree processTree, observeErr error) (waitErr, closeErr error) {

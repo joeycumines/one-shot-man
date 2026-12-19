@@ -124,6 +124,16 @@ func (t *unixProcessTree) close(cmd *osexec.Cmd) error {
 	return t.closeErr
 }
 
+// waitAndCloseProcessTree waits for cmd and closes its process tree. A child
+// sharing this process's own group has no group to retire before the PID is
+// released, so it is waited directly.
+func waitAndCloseProcessTree(cmd *osexec.Cmd, tree processTree) (waitErr, closeErr error) {
+	if _, ok := tree.(sharedProcessTree); ok {
+		return cmd.Wait(), nil
+	}
+	return waitAndCloseProcessTreeWithProbe(cmd, tree, procexit.Observe)
+}
+
 func waitUnobservedProcessTree(cmd *osexec.Cmd, tree processTree, observeErr error) (waitErr, closeErr error) {
 	// Without an exit observation, retaining negative-PID signaling across
 	// Cmd.Wait would race PID reuse. Fail closed while ownership is certain,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -40,8 +41,15 @@ func TestInstallStaleOldInUse(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(old, "busy"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := Install(context.Background(), target, "windows", writeString("new"), verifyOK); err == nil {
+	err := Install(context.Background(), target, "windows", writeString("new"), verifyOK)
+	if err == nil {
 		t.Fatal("expected failure")
+	}
+	if !strings.Contains(err.Error(), "left by a previous update") {
+		t.Fatalf("err = %v, want swap's explanation", err)
+	}
+	if msg := err.Error(); strings.Contains(msg, "modify "+filepath.Dir(target)) || strings.Contains(msg, "re-run as a user allowed to write there") {
+		t.Fatalf("err = %v, wrapped in directory-permission advice", err)
 	}
 	got, err := os.ReadFile(target)
 	if err != nil {

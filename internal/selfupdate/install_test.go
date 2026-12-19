@@ -157,6 +157,36 @@ func TestInstallReadOnlyDirectory(t *testing.T) {
 	}
 }
 
+// TestInstallSwapFailureReportsCause checks that a failure after staging is
+// reported by swap itself. Making the install directory unwritable once the
+// staged file exists forces swap's rename to fail with a permission error;
+// directory-write advice cannot help there, because staging already wrote to
+// that directory.
+func TestInstallSwapFailureReportsCause(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits do not restrict writes on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+	target := newTarget(t)
+	dir := filepath.Dir(target)
+	err := Install(context.Background(), target, runtime.GOOS, writeString("new"), func(context.Context, string) error {
+		return os.Chmod(dir, 0o555)
+	})
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("err = %v, want a permission error", err)
+	}
+	if strings.Contains(err.Error(), "re-run as a user allowed to write there") {
+		t.Fatalf("err = %v, gives directory permission advice for a swap failure", err)
+	}
+}
+
 func TestExecutableIsResolved(t *testing.T) {
 	exe, err := Executable()
 	if err != nil {

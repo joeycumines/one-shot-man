@@ -79,7 +79,10 @@ func Install(ctx context.Context, target, goos string, write func(io.Writer) err
 		return fmt.Errorf("new binary failed its check, %s left unchanged: %w", target, err)
 	}
 	if err := swap(stagedPath, target); err != nil {
-		return writeError(dir, err)
+		// Staging already proved dir writable, so a permission error here is
+		// not about writing to dir (on Windows it is typically a running osm
+		// holding target+".old"): swap's own message explains it.
+		return err
 	}
 	return nil
 }

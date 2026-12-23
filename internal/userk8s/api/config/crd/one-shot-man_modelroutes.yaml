@@ -174,6 +174,20 @@ spec:
                         format: int32
                         minimum: 1
                         type: integer
+                      consume_client_query:
+                        description: |-
+                          ConsumeClientQuery names allowed client query parameters this provider
+                          consumes instead of forwarding to the upstream
+                          (-transcode-consume-client-query, repeatable). Use it for an upstream
+                          that misreads a parameter the client always sends, such as the
+                          Anthropic `beta` selector. Each consumed parameter is recorded as an
+                          observable client_query loss; parameters are still checked against the
+                          allowed client query set first.
+                        items:
+                          pattern: ^[^=&?#\s]+$
+                          type: string
+                        maxItems: 16
+                        type: array
                       limit_all:
                         description: LimitAll enables limiting all requests, not just
                           matching routes (-limit-all).

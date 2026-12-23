@@ -235,6 +235,18 @@ type ShaperTransportConfig struct {
 	// untrusted agent context) as user messages (-native-normalize-agent-context).
 	// +optional
 	NativeNormalizeAgentContext *bool `json:"native_normalize_agent_context,omitempty"`
+
+	// ConsumeClientQuery names allowed client query parameters this provider
+	// consumes instead of forwarding to the upstream
+	// (-transcode-consume-client-query, repeatable). Use it for an upstream
+	// that misreads a parameter the client always sends, such as the
+	// Anthropic `beta` selector. Each consumed parameter is recorded as an
+	// observable client_query loss; parameters are still checked against the
+	// allowed client query set first.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Pattern=^[^=&?#\s]+$
+	// +optional
+	ConsumeClientQuery []string `json:"consume_client_query,omitempty"`
 }
 
 // ModelRouteList is the list form of ModelRoute.

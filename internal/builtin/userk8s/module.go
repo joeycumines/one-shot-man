@@ -429,22 +429,23 @@ type LoadedAccess struct {
 
 // LoadedShaper is the JS-facing shape of ShaperTransportConfig.
 type LoadedShaper struct {
-	AuthMode                    string `json:"authMode,omitempty"`
-	Concurrency                 *int32 `json:"concurrency,omitempty"`
-	LimitAll                    *bool  `json:"limitAll,omitempty"`
-	QueueTimeout                string `json:"queueTimeout,omitempty"`
-	Retry                       *int32 `json:"retry,omitempty"`
-	RetryMinDelay               string `json:"retryMinDelay,omitempty"`
-	RetrySkip429                *bool  `json:"retrySkip429,omitempty"`
-	ReleaseCooldown             string `json:"releaseCooldown,omitempty"`
-	CancelCooldown              string `json:"cancelCooldown,omitempty"`
-	CircuitBreaker              *bool  `json:"circuitBreaker,omitempty"`
-	CBThreshold                 *int32 `json:"cbThreshold,omitempty"`
-	CBWindow                    string `json:"cbWindow,omitempty"`
-	CBPenalty                   string `json:"cbPenalty,omitempty"`
-	CBMaxPenalty                string `json:"cbMaxPenalty,omitempty"`
-	NativeTruncateEnums         *bool  `json:"nativeTruncateEnums,omitempty"`
-	NativeNormalizeAgentContext *bool  `json:"nativeNormalizeAgentContext,omitempty"`
+	AuthMode                    string   `json:"authMode,omitempty"`
+	Concurrency                 *int32   `json:"concurrency,omitempty"`
+	LimitAll                    *bool    `json:"limitAll,omitempty"`
+	QueueTimeout                string   `json:"queueTimeout,omitempty"`
+	Retry                       *int32   `json:"retry,omitempty"`
+	RetryMinDelay               string   `json:"retryMinDelay,omitempty"`
+	RetrySkip429                *bool    `json:"retrySkip429,omitempty"`
+	ReleaseCooldown             string   `json:"releaseCooldown,omitempty"`
+	CancelCooldown              string   `json:"cancelCooldown,omitempty"`
+	CircuitBreaker              *bool    `json:"circuitBreaker,omitempty"`
+	CBThreshold                 *int32   `json:"cbThreshold,omitempty"`
+	CBWindow                    string   `json:"cbWindow,omitempty"`
+	CBPenalty                   string   `json:"cbPenalty,omitempty"`
+	CBMaxPenalty                string   `json:"cbMaxPenalty,omitempty"`
+	NativeTruncateEnums         *bool    `json:"nativeTruncateEnums,omitempty"`
+	NativeNormalizeAgentContext *bool    `json:"nativeNormalizeAgentContext,omitempty"`
+	ConsumeClientQuery          []string `json:"consumeClientQuery,omitempty"`
 }
 
 // LoadedModel is the JS-facing shape of a provider-independent Model.
@@ -887,5 +888,6 @@ func loadShaper(shaper *v1alpha1.ShaperTransportConfig) *LoadedShaper {
 		CBMaxPenalty:                shaper.CBMaxPenalty,
 		NativeTruncateEnums:         shaper.NativeTruncateEnums,
 		NativeNormalizeAgentContext: shaper.NativeNormalizeAgentContext,
+		ConsumeClientQuery:          shaper.ConsumeClientQuery,
 	}
 }

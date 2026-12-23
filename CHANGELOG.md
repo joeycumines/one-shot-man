@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.14.0] - Unreleased
+
+### Added
+- `userk8s` `ModelRoute` shaper transport gains optional `consume_client_query` (`ConsumeClientQuery`, repeatable): names allowed client query parameters the provider consumes instead of forwarding to the upstream (`-transcode-consume-client-query`), for an upstream that misreads a parameter the client always sends - such as the Anthropic `beta` selector, which one NVIDIA chat endpoint answers with a 422. The shaper records each consumed parameter as an observable loss. The field is threaded through the CRD schema and generated deepcopy and projected to JavaScript as `consumeClientQuery`.
+
 ## [v0.13.0] - 2026-12-19
 
 ### Added
